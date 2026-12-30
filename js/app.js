@@ -1,0 +1,1128 @@
+import { CATEGORIES, CATEGORY_ORDER, VARIANTS, VARIANT_BY_ID, PRESETS, QUICK } from './content.js';
+import { buildTimeline, totalMinutes, suggestBlocks, fitBlocks, clamp, setSpeechLengths, VOICE_SAMPLE } from './engine.js';
+import * as A from './audio.js';
+
+// ===========================================================================
+// Storage (everything lives on this device)
+// ===========================================================================
+const KEYS = { settings: 'stillwell.settings', routines: 'stillwell.routines', log: 'stillwell.log' };
+const load = (k, d) => {
+  try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (_) { return d; }
+};
+const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+
+const DEFAULT_SETTINGS = {
+  voiceURI: null, rate: 0.85, voiceVol: 1, bellVol: 0.8, ambVol: 0.4, natureVol: 0.6,
+  breathCues: 'count-then-ping', intervalMin: 0, music: 'pads', nature: 'none', keepAwake: true,
+  reminderTime: '07:00', reminderMin: 15, voiceV: 2, flowV: 4,
+};
+let settings = { ...DEFAULT_SETTINGS, ...load(KEYS.settings, {}) };
+// v2 adds recorded natural voices: move everyone onto them once.
+if (settings.voiceV !== 2) settings = { ...settings, voiceURI: null, voiceV: 2 };
+// v3: counted breathing and background music on by default
+if (!(settings.flowV >= 3)) {
+  const nature = { rain: 'rain', ocean: 'waves' }[settings.ambience] || 'none';
+  settings = { ...settings, music: 'pads', nature, flowV: 3 };
+  delete settings.ambience;
+}
+// v4: count the first two rounds, then a soft ping at each change
+if (settings.flowV < 4) settings = { ...settings, breathCues: 'count-then-ping', flowV: 4 };
+save(KEYS.settings, settings);
+const bgOf = (o) => ({ music: o.music, nature: o.nature });
+let routines = load(KEYS.routines, []);
+let log = load(KEYS.log, []);
+
+function saveSettings() { save(KEYS.settings, settings); syncAudioSettings(); }
+function saveRoutines() { save(KEYS.routines, routines); }
+function saveLog() { save(KEYS.log, log); }
+function syncAudioSettings() {
+  Object.assign(A.audioSettings, {
+    bellVol: settings.bellVol, ambVol: settings.ambVol, natureVol: settings.natureVol, voiceVol: settings.voiceVol,
+    rate: settings.rate, voiceURI: settings.voiceURI,
+  });
+  A.applyVolumes();
+}
+syncAudioSettings();
+
+// ===========================================================================
+// Helpers
+// ===========================================================================
+const $ = (s, el = document) => el.querySelector(s);
+const view = $('#view');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = (p) => `${p}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const fmtMin = (m) => (m < 1 ? `${Math.round(m * 60)} sec` : `${Math.round(m * 10) / 10} min`);
+const fmtClock = (sec) => {
+  sec = Math.max(0, Math.round(sec));
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+};
+const dayKey = (d) => {
+  const x = new Date(d);
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+};
+const allRoutines = () => [...routines, ...PRESETS.map((p) => ({ ...p, builtIn: true }))];
+const findRoutine = (id) => allRoutines().find((r) => r.id === id);
+
+function stripHTML(blocks, { target = 0, cls = '' } = {}) {
+  const total = totalMinutes(blocks);
+  const span = Math.max(total, target) || 1;
+  const segs = blocks
+    .map((b) => {
+      const v = VARIANT_BY_ID[b.v];
+      return v ? `<span class="seg ${v.cat}" style="flex:${b.min / span} 1 0" title="${esc(v.name)}, ${fmtMin(b.min)}"></span>` : '';
+    })
+    .join('');
+  const gap = target > total ? `<span class="gap" style="flex:${(target - total) / span} 1 0"></span>` : '';
+  return `<div class="strip ${cls} ${target && total > target ? 'over' : ''}" aria-hidden="true">${segs}${gap}</div>`;
+}
+
+const ICON = {
+  play: '<svg viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24"><rect x="6" y="4.5" width="4" height="15" rx="1"/><rect x="14" y="4.5" width="4" height="15" rx="1"/></svg>',
+  skip: '<svg viewBox="0 0 24 24"><path d="M5 5v14l10-7zM17 5h2.5v14H17z"/></svg>',
+  stop: '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
+  up: '<svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>',
+  down: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
+  x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
+  copy: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>',
+  trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>',
+  ear: '<svg viewBox="0 0 24 24"><path d="M7 9a5 5 0 0 1 10 0c0 3-3 4-3 7a3 3 0 0 1-6 0"/></svg>',
+  wifiOff: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 3l18 18M8.5 16.5a5 5 0 0 1 7 0M5 13a10 10 0 0 1 5-2.7M14 10.3A10 10 0 0 1 19 13M2 9.5a15 15 0 0 1 4.5-2.8M10.5 5.1A15 15 0 0 1 22 9.5"/><circle cx="12" cy="20" r="1"/></svg>',
+};
+
+const MOODS = [
+  { v: 1, label: 'Tense', mouth: 'M8.5 16.5q3.5-3 7 0' },
+  { v: 2, label: 'Restless', mouth: 'M8.5 16h7' },
+  { v: 3, label: 'Okay', mouth: 'M8.5 15.5q3.5 1.2 7 0' },
+  { v: 4, label: 'Calm', mouth: 'M8.5 15q3.5 3 7 0' },
+  { v: 5, label: 'Peaceful', mouth: 'M8 14.5q4 4.5 8 0' },
+];
+const moodFace = (m) => `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><circle cx="9" cy="10" r=".6" fill="currentColor"/><circle cx="15" cy="10" r=".6" fill="currentColor"/><path d="${m.mouth}"/></svg>`;
+
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), 2600);
+}
+
+// ===========================================================================
+// Router
+// ===========================================================================
+const routes = { today: renderToday, build: renderBuild, sessions: renderSessions, log: renderLog, settings: renderSettings };
+function currentRoute() {
+  const [, name = 'today', arg] = location.hash.split('/');
+  return { name: routes[name] ? name : 'today', arg };
+}
+function render() {
+  const { name, arg } = currentRoute();
+  document.querySelectorAll('.tabs a').forEach((a) => (a.dataset.tab === name ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+  routes[name](arg);
+}
+window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
+
+// ===========================================================================
+// Stats
+// ===========================================================================
+function stats() {
+  const days = new Map();
+  log.forEach((e) => {
+    const k = dayKey(e.start);
+    days.set(k, (days.get(k) || 0) + e.actualSec / 60);
+  });
+  let streak = 0;
+  const d = new Date();
+  if (!days.has(dayKey(d))) d.setDate(d.getDate() - 1);
+  while (days.has(dayKey(d))) { streak++; d.setDate(d.getDate() - 1); }
+  const weekAgo = Date.now() - 7 * 864e5;
+  const weekMin = log.filter((e) => new Date(e.start) >= weekAgo).reduce((a, e) => a + e.actualSec / 60, 0);
+  const totalMin = log.reduce((a, e) => a + e.actualSec / 60, 0);
+  return { days, streak, weekMin: Math.round(weekMin), totalMin: Math.round(totalMin), sessions: log.length, today: days.has(dayKey(new Date())) };
+}
+
+// ===========================================================================
+// Today
+// ===========================================================================
+function renderToday() {
+  const h = new Date().getHours();
+  const hello = h < 5 ? 'Still up' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+  const s = stats();
+  let line;
+  if (!log.length) line = 'Start small. One minute counts.';
+  else if (s.streak > 1) line = `${s.streak} days in a row. ${s.weekMin} min this week.`;
+  else if (s.today) line = `You have sat today. ${s.weekMin} min this week.`;
+  else line = `${s.weekMin} min this week. A good moment to pause.`;
+
+  const mine = routines.slice(0, 4);
+  view.innerHTML = `
+    <h1 class="greet">${hello}</h1>
+    <p class="streakline">${esc(line)}</p>
+
+    <section class="hero" aria-label="Quick one-minute meditation">
+      <button class="ripple" data-action="quick" data-v="pause1" aria-label="Start a one-minute pause">
+        <span class="label"><span class="big">One minute</span><span class="sub">Tap to begin</span></span>
+      </button>
+      <div class="quickpick" role="group" aria-label="Other one-minute practices">
+        ${QUICK.filter((q) => q.v !== 'pause1').map((q) => `<button class="chip" data-action="quick" data-v="${q.v}"><span class="dot ${VARIANT_BY_ID[q.v].cat}"></span>${q.label}</button>`).join('')}
+      </div>
+    </section>
+
+    <h2>Your sessions</h2>
+    ${mine.length ? `<div class="routines">${mine.map(routineRow).join('')}</div>` : `
+      <div class="empty">
+        <p>Combine breathing, body scan, sounds, mindfulness and affirmations into a session that fits the time you have.</p>
+        <a class="btn" href="#/build">Build a session</a>
+      </div>`}
+    ${routines.length > 4 ? `<p style="margin-top:10px"><a href="#/sessions" class="btn ghost">See all ${routines.length} sessions</a></p>` : ''}
+
+    <h2>Ready-made</h2>
+    <div class="routines">${PRESETS.map((p) => routineRow({ ...p, builtIn: true })).join('')}</div>
+  `;
+}
+
+function routineRow(r, { manage = false } = {}) {
+  const total = totalMinutes(r.blocks);
+  const meta = r.builtIn && r.note ? r.note : `${fmtMin(total)}, ${plural(r.blocks.length, 'practice')}`;
+  return `
+    <div class="routine">
+      <div>
+        <h3>${esc(r.name)}</h3>
+        <p class="meta">${r.builtIn ? `${fmtMin(total)}. ` : ''}${esc(meta)}</p>
+      </div>
+      <div class="actions">
+        ${manage && !r.builtIn ? `
+          <button class="icon-btn" data-action="edit" data-id="${r.id}" aria-label="Edit ${esc(r.name)}">${ICON.edit}</button>
+          <button class="icon-btn" data-action="dup" data-id="${r.id}" aria-label="Duplicate ${esc(r.name)}">${ICON.copy}</button>
+          <button class="icon-btn" data-action="del" data-id="${r.id}" aria-label="Delete ${esc(r.name)}">${ICON.trash}</button>` : ''}
+        ${manage && r.builtIn ? `<button class="icon-btn" data-action="dup" data-id="${r.id}" aria-label="Edit a copy of ${esc(r.name)}">${ICON.copy}</button>` : ''}
+        <button class="play" data-action="prestart" data-id="${r.id}" aria-label="Start ${esc(r.name)}">${ICON.play}</button>
+      </div>
+      ${stripHTML(r.blocks)}
+    </div>`;
+}
+
+// ===========================================================================
+// Build
+// ===========================================================================
+let draft = null;
+let buildCat = 'breath';
+function newDraft() { return { id: null, name: '', target: 15, blocks: [] }; }
+
+function renderBuild(arg) {
+  if (arg && (!draft || draft.id !== arg)) {
+    const r = routines.find((x) => x.id === arg);
+    if (r) draft = { id: r.id, name: r.name, target: r.target || totalMinutes(r.blocks), blocks: r.blocks.map((b) => ({ ...b })) };
+  }
+  if (!draft) draft = newDraft();
+  const total = totalMinutes(draft.blocks);
+  const diff = total - draft.target;
+  const status = !draft.blocks.length
+    ? 'Add practices below to fill your time.'
+    : diff === 0 ? 'Right on time.'
+    : diff < 0 ? `${fmtMin(-diff)} left to plan.`
+    : `${fmtMin(diff)} over your target.`;
+
+  const targets = [5, 10, 15, 20, 30, 45];
+  view.innerHTML = `
+    <input class="name-input" id="d-name" placeholder="Name this session" value="${esc(draft.name)}" maxlength="60" aria-label="Session name">
+    <p class="muted small" style="margin-top:6px">${draft.id ? 'Editing a saved session.' : 'Choose a length, then add practices in the order you want them.'}</p>
+
+    <section class="planner" aria-label="Session plan">
+      <div class="spread">
+        <span class="total">${fmtMin(total)} of ${fmtMin(draft.target)}</span>
+        <span class="muted small">${status}</span>
+      </div>
+      <div class="targets" role="group" aria-label="Target length">
+        ${targets.map((t) => `<button class="chip" data-action="target" data-t="${t}" aria-pressed="${draft.target === t}">${t} min</button>`).join('')}
+        <label class="chip" style="gap:4px" ${targets.includes(draft.target) ? '' : 'aria-pressed="true"'}>
+          <input id="d-target" type="number" min="1" max="120" value="${targets.includes(draft.target) ? '' : draft.target}" placeholder="Other" style="width:52px;border:0;background:transparent;padding:0" aria-label="Custom length in minutes"> min
+        </label>
+      </div>
+      ${stripHTML(draft.blocks, { target: draft.target, cls: 'tall' })}
+      <div class="row wrap">
+        <button class="btn quiet sm" data-action="suggest">Suggest a mix</button>
+        <button class="btn quiet sm" data-action="fit" ${draft.blocks.length && diff ? '' : 'disabled'}>Fit to ${draft.target} min</button>
+        ${draft.blocks.length ? '<button class="btn ghost sm" data-action="clear">Clear</button>' : ''}
+      </div>
+
+      ${draft.blocks.length ? `<div class="blocks">${draft.blocks.map(blockRow).join('')}</div>` : ''}
+    </section>
+
+    <h2>Add a practice</h2>
+    <div class="cat-tabs" role="tablist" aria-label="Practice type">
+      ${CATEGORY_ORDER.map((c) => `<button class="chip" role="tab" data-action="cat" data-c="${c}" aria-pressed="${buildCat === c}" aria-selected="${buildCat === c}"><span class="dot ${c}"></span>${CATEGORIES[c].name}</button>`).join('')}
+    </div>
+    <div class="variants">
+      ${VARIANTS.filter((v) => v.cat === buildCat).map(variantRow).join('')}
+    </div>
+
+    <div class="bar-bottom">
+      <button class="btn quiet" data-action="save-draft" ${draft.blocks.length ? '' : 'disabled'}>${draft.id ? 'Save changes' : 'Save session'}</button>
+      <button class="btn" data-action="start-draft" ${draft.blocks.length ? '' : 'disabled'}>Start</button>
+    </div>
+  `;
+  $('#d-name').addEventListener('input', (e) => (draft.name = e.target.value));
+  $('#d-target').addEventListener('change', (e) => {
+    const n = clamp(parseInt(e.target.value, 10) || 0, 1, 120);
+    if (n) { draft.target = n; renderBuild(); }
+  });
+}
+
+function blockRow(b, i) {
+  const v = VARIANT_BY_ID[b.v];
+  const [lo, hi] = v.range;
+  return `
+    <div class="block-row">
+      <span class="dot ${v.cat}"></span>
+      <div><div class="name">${esc(v.name)}</div><div class="cat">${CATEGORIES[v.cat].name}</div></div>
+      <div class="tools">
+        <div class="stepper" role="group" aria-label="Length of ${esc(v.name)}">
+          <button data-action="dec" data-i="${i}" ${b.min <= lo ? 'disabled' : ''} aria-label="One minute less">&minus;</button>
+          <output>${b.min} min</output>
+          <button data-action="inc" data-i="${i}" ${b.min >= hi ? 'disabled' : ''} aria-label="One minute more">+</button>
+        </div>
+        <button class="icon-btn" data-action="mvup" data-i="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Move up">${ICON.up}</button>
+        <button class="icon-btn" data-action="mvdown" data-i="${i}" ${i === draft.blocks.length - 1 ? 'disabled' : ''} aria-label="Move down">${ICON.down}</button>
+        <button class="icon-btn" data-action="rm" data-i="${i}" aria-label="Remove ${esc(v.name)}">${ICON.x}</button>
+      </div>
+    </div>`;
+}
+
+function variantRow(v) {
+  const [lo, hi] = v.range;
+  const range = lo === hi ? `${lo} min` : `${lo} to ${hi} min`;
+  return `
+    <div class="variant">
+      <div>
+        <h3>${esc(v.name)}</h3>
+        <p>${esc(v.blurb)}</p>
+        <span class="range">${range}</span>
+      </div>
+      <div class="row" style="gap:4px">
+        <button class="icon-btn" data-action="try" data-v="${v.id}" aria-label="Try ${esc(v.name)} on its own for ${v.def} min" title="Try on its own">${ICON.play}</button>
+        <button class="btn sm" data-action="add" data-v="${v.id}">Add</button>
+      </div>
+    </div>`;
+}
+
+function addVariant(id) {
+  const v = VARIANT_BY_ID[id];
+  const [lo, hi] = v.range;
+  const left = draft.target - totalMinutes(draft.blocks);
+  const min = left >= lo && left < v.def ? left : v.def;
+  draft.blocks.push({ v: id, min: clamp(min, lo, hi) });
+  toast(`Added ${v.name}, ${min} min`);
+  renderBuild();
+}
+
+function saveDraft() {
+  if (!draft.blocks.length) return null;
+  const name = draft.name.trim() || `My ${totalMinutes(draft.blocks)}-minute session`;
+  const now = new Date().toISOString();
+  if (draft.id) {
+    const r = routines.find((x) => x.id === draft.id);
+    Object.assign(r, { name, blocks: draft.blocks, target: draft.target, updated: now });
+  } else {
+    const r = { id: uid('r'), name, blocks: draft.blocks, target: draft.target, created: now, updated: now };
+    routines.unshift(r);
+    draft.id = r.id;
+  }
+  draft.name = name;
+  saveRoutines();
+  return routines.find((x) => x.id === draft.id);
+}
+
+// ===========================================================================
+// Sessions
+// ===========================================================================
+function renderSessions() {
+  view.innerHTML = `
+    <div class="spread"><h1>Sessions</h1><a class="btn sm" href="#/build" data-action="new">New session</a></div>
+    <h2>Your sessions</h2>
+    ${routines.length ? `<div class="routines">${routines.map((r) => routineRow(r, { manage: true })).join('')}</div>` : `
+      <div class="empty"><p>No saved sessions yet. Build one, or edit a copy of a ready-made session below.</p><a class="btn" href="#/build">Build a session</a></div>`}
+    <h2>Ready-made</h2>
+    <div class="routines">${PRESETS.map((p) => routineRow({ ...p, builtIn: true }, { manage: true })).join('')}</div>
+  `;
+}
+
+// ===========================================================================
+// Log
+// ===========================================================================
+function renderLog() {
+  const s = stats();
+  // heatmap: 16 weeks ending this week, Monday-first rows
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const dow = (today.getDay() + 6) % 7;
+  const startDay = new Date(today); startDay.setDate(today.getDate() - dow - 7 * 15);
+  const cells = [];
+  for (let i = 0; i < 16 * 7; i++) {
+    const d = new Date(startDay); d.setDate(startDay.getDate() + i);
+    const m = s.days.get(dayKey(d)) || 0;
+    const lvl = m === 0 ? 0 : m < 5 ? 1 : m < 10 ? 2 : m < 20 ? 3 : 4;
+    cells.push(d > today ? '<i class="future"></i>' : `<i data-l="${lvl}" title="${d.toDateString()}: ${Math.round(m)} min"></i>`);
+  }
+
+  const byDay = new Map();
+  [...log].sort((a, b) => b.start.localeCompare(a.start)).forEach((e) => {
+    const k = dayKey(e.start);
+    if (!byDay.has(k)) byDay.set(k, []);
+    byDay.get(k).push(e);
+  });
+  const dayTitle = (k) => {
+    const d = new Date(k + 'T12:00');
+    const t = dayKey(new Date()), y = dayKey(Date.now() - 864e5);
+    if (k === t) return 'Today';
+    if (k === y) return 'Yesterday';
+    return d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+  };
+
+  view.innerHTML = `
+    <div class="spread"><h1>Log</h1>${log.length ? '<button class="btn quiet sm" data-action="export-csv">Export CSV</button>' : ''}</div>
+    <div class="stats">
+      <div class="stat"><b>${s.streak}</b><span>day streak</span></div>
+      <div class="stat"><b>${s.weekMin}</b><span>min this week</span></div>
+      <div class="stat"><b>${s.sessions}</b><span>sessions</span></div>
+      <div class="stat"><b>${s.totalMin}</b><span>min in total</span></div>
+    </div>
+    <div class="heat" aria-label="Minutes meditated per day, last 16 weeks">
+      <div class="spread"><span class="lbl">Last 16 weeks</span></div>
+      <div class="heat-grid">${cells.join('')}</div>
+      <div class="heat-legend">Less <i style="background:#DFE5DD"></i><i style="background:#BFD0BC"></i><i style="background:#94B190"></i><i style="background:#5F8460"></i><i style="background:#2F5638"></i> More</div>
+    </div>
+    ${log.length ? [...byDay].map(([k, list]) => `
+      <section class="day"><h3>${dayTitle(k)}</h3>
+        ${list.map(entryRow).join('')}
+      </section>`).join('') : `<div class="empty" style="margin-top:22px"><p>Every session you finish is logged here, with the date, time, practices and how you felt.</p><a class="btn" href="#/today">Meditate now</a></div>`}
+  `;
+}
+
+function entryRow(e) {
+  const t = new Date(e.start).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  const mins = Math.round(e.actualSec / 60 * 10) / 10;
+  const planned = Math.round(e.plannedSec / 60);
+  const detail = e.completed ? `${fmtMin(mins)}` : `${fmtMin(mins)} of ${planned} min, ended early`;
+  const practices = e.blocks.map((b) => VARIANT_BY_ID[b.v]?.name).filter(Boolean).join(', ');
+  const mood = MOODS.find((m) => m.v === e.mood);
+  return `
+    <div class="entry">
+      <time datetime="${e.start}">${t}</time>
+      <div>
+        <div class="what">${esc(e.name)}${mood ? `<span class="tag">${mood.label}</span>` : ''}</div>
+        <div class="detail">${detail}. ${esc(practices)}</div>
+        ${e.note ? `<p class="note">${esc(e.note)}</p>` : ''}
+        ${stripHTML(e.blocks)}
+      </div>
+      <button class="icon-btn" data-action="del-entry" data-id="${e.id}" aria-label="Delete this entry">${ICON.trash}</button>
+    </div>`;
+}
+
+function exportCSV() {
+  const rows = [['date', 'time', 'session', 'planned_min', 'actual_min', 'completed', 'mood', 'practices', 'note']];
+  [...log].sort((a, b) => a.start.localeCompare(b.start)).forEach((e) => {
+    const d = new Date(e.start);
+    rows.push([
+      dayKey(d), d.toTimeString().slice(0, 5), e.name, (e.plannedSec / 60).toFixed(1), (e.actualSec / 60).toFixed(1),
+      e.completed ? 'yes' : 'no', MOODS.find((m) => m.v === e.mood)?.label || '',
+      e.blocks.map((b) => `${VARIANT_BY_ID[b.v]?.name} (${b.min}m)`).join('; '), e.note || '',
+    ]);
+  });
+  const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+  download(`stillwell-log-${dayKey(new Date())}.csv`, csv, 'text/csv');
+}
+
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+// ===========================================================================
+// Settings
+// ===========================================================================
+function renderSettings() {
+  const voices = A.listVoices();
+  const natural = A.naturalVoices();
+  const nat = A.naturalVoice();
+  const chosen = nat ? null : A.pickVoice();
+  const segBtns = (key, opts) => `<div class="seg-ctl" role="group">${opts.map(([v, l]) => `<button data-action="set" data-k="${key}" data-val="${v}" aria-pressed="${String(settings[key]) === String(v)}">${l}</button>`).join('')}</div>`;
+  const offlineReady = 'serviceWorker' in navigator && navigator.serviceWorker.controller;
+
+  view.innerHTML = `
+    <h1>Settings</h1>
+    <div class="offline-note">${ICON.wifiOff}<div id="s-offline">${offlineReady ? 'Checking…' : OFFLINE_PENDING}</div></div>
+
+    <h2>Voice</h2>
+    <div class="group">
+      <div class="setting">
+        <label class="lbl" for="s-voice">Guide voice</label>
+        <select id="s-voice" class="input">
+          ${natural.length ? `<optgroup label="Natural voices, recorded">${natural.map((v) => `<option value="natural:${esc(v.id)}" ${nat && nat.id === v.id ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</optgroup>` : ''}
+          ${voices.length ? `<optgroup label="Device voices">${voices.map((v) => `<option value="${esc(v.voiceURI)}" ${chosen && chosen.voiceURI === v.voiceURI ? 'selected' : ''}>${esc(v.name)}${v.name.includes('(') ? '' : ` (${esc(v.lang)})`}${v.localService ? '' : ', needs internet'}</option>`).join('')}</optgroup>` : ''}
+        </select>
+        <p>${nat ? 'Natural voices are recordings stored in the app, so they play the same with or without internet.' : 'Device voices are generated by your phone or computer and can sound robotic. Ones marked "needs internet" can stall on a slow connection.'}</p>
+        <div><button class="btn quiet sm" data-action="test-voice">Play a sample</button></div>
+      </div>
+      ${nat ? '' : `<div class="setting">
+        <div class="spread"><label class="lbl" for="s-rate">Speaking pace</label><span class="small muted">${settings.rate.toFixed(2)}x</span></div>
+        <input id="s-rate" type="range" min="0.6" max="1.1" step="0.05" value="${settings.rate}" data-k="rate">
+      </div>`}
+      <div class="setting">
+        <label class="lbl" for="s-vv">Voice volume</label>
+        <input id="s-vv" type="range" min="0" max="1" step="0.05" value="${settings.voiceVol}" data-k="voiceVol">
+      </div>
+    </div>
+
+    <h2>Sound</h2>
+    <div class="group">
+      <div class="setting">
+        <div class="spread"><label class="lbl" for="s-bv">Bell volume</label><button class="btn ghost sm" data-action="test-bell">Ring</button></div>
+        <input id="s-bv" type="range" min="0" max="1" step="0.05" value="${settings.bellVol}" data-k="bellVol">
+      </div>
+      <div class="setting">
+        <label class="lbl" for="s-music">Music</label>
+        <select id="s-music" class="input" data-bg="music">${backgroundSelect('music', settings.music)}</select>
+      </div>
+      <div class="setting">
+        <label class="lbl" for="s-nature">Nature sounds</label>
+        <select id="s-nature" class="input" data-bg="nature">${backgroundSelect('nature', settings.nature)}</select>
+        <p>Music and nature sounds can play together. Both sit softly under the voice and dip a little while the guide speaks. They fade out during sound practices, so you can hear your surroundings.</p>
+        <div><button class="btn quiet sm" data-action="test-amb">Listen</button></div>
+      </div>
+      <div class="setting">
+        <label class="lbl" for="s-av">Background volume</label>
+        <input id="s-av" type="range" min="0" max="1" step="0.05" value="${settings.ambVol}" data-k="ambVol">
+      </div>
+      <div class="setting">
+        <label class="lbl" for="s-nv">Nature sounds, compared with the music</label>
+        <input id="s-nv" type="range" min="0" max="1" step="0.05" value="${settings.natureVol}" data-k="natureVol">
+      </div>
+    </div>
+
+    <h2>Timer</h2>
+    <div class="group">
+      <div class="setting">
+        <span class="lbl">Breathing cues</span>
+        ${segBtns('breathCues', [['count-then-ping', 'Count, then pings'], ['count', 'Count every breath'], ['ping', 'Pings only']])}
+        <p>"Count, then pings" counts the first two rounds aloud ("Breathe in, two, three, four"), then plays one soft ping at each change: in, hold, out, hold.</p>
+      </div>
+      <div class="setting">
+        <label class="lbl" for="s-iv">Interval bell</label>
+        <select id="s-iv" class="input" data-k="intervalMin">
+          ${[[0, 'Off'], [1, 'Every minute'], [2, 'Every 2 min'], [5, 'Every 5 min'], [10, 'Every 10 min']].map(([v, l]) => `<option value="${v}" ${settings.intervalMin === v ? 'selected' : ''}>${l}</option>`).join('')}
+        </select>
+        <p>A soft, higher bell during the session to bring you back.</p>
+      </div>
+      <div class="setting">
+        <div class="spread"><div><span class="lbl">Keep screen on</span><p>Stops the phone from locking mid-session, which would pause the timer.</p></div>
+        <input type="checkbox" class="switch" data-k="keepAwake" ${settings.keepAwake ? 'checked' : ''} aria-label="Keep screen on"></div>
+      </div>
+    </div>
+
+    <h2>Daily reminder</h2>
+    <div class="group">
+      <div class="setting">
+        <div class="row">
+          <div class="field" style="flex:1"><label for="s-rt">Time</label><input id="s-rt" class="input" type="time" value="${settings.reminderTime}" data-k="reminderTime"></div>
+          <div class="field" style="flex:1"><label for="s-rm">Block out</label>
+            <select id="s-rm" class="input" data-k="reminderMin">${[5, 10, 15, 20, 30].map((m) => `<option value="${m}" ${settings.reminderMin === m ? 'selected' : ''}>${m} min</option>`).join('')}</select></div>
+        </div>
+        <p>Adds a repeating daily event with an alert to your calendar app. The alert comes from your calendar, so it works even when this app is closed.</p>
+        <div><button class="btn sm" data-action="ics">Add to calendar</button></div>
+      </div>
+    </div>
+
+    <h2>Your data</h2>
+    <div class="group">
+      <div class="setting">
+        <p>Everything is stored only in this browser on this device. Export a backup now and then, or to move to another device.</p>
+        <div class="row wrap">
+          <button class="btn quiet sm" data-action="backup">Export backup</button>
+          <label class="btn quiet sm">Import backup<input type="file" accept="application/json,.json" id="s-import" hidden></label>
+          <button class="btn danger sm" data-action="erase">Erase everything</button>
+        </div>
+      </div>
+    </div>
+    <p class="muted small" style="margin-top:28px">Guidance is general wellbeing practice, not medical advice. If a breathing exercise makes you dizzy, return to normal breathing.</p>
+  `;
+
+  showOffline();
+  view.querySelectorAll('select[data-bg]').forEach((el) => el.addEventListener('change', () => {
+    settings[el.dataset.bg] = el.value; saveSettings();
+    if (window.__ambTest) A.startBackground(bgOf(settings));
+  }));
+  $('#s-voice').addEventListener('change', (e) => { settings.voiceURI = e.target.value; saveSettings(); renderSettings(); });
+  view.querySelectorAll('input[type="range"][data-k]').forEach((el) =>
+    el.addEventListener('input', () => {
+      settings[el.dataset.k] = parseFloat(el.value);
+      saveSettings();
+      if (el.dataset.k === 'rate') el.previousElementSibling.lastElementChild.textContent = `${settings.rate.toFixed(2)}x`;
+    }));
+  view.querySelectorAll('select[data-k]').forEach((el) =>
+    el.addEventListener('change', () => { settings[el.dataset.k] = parseInt(el.value, 10); saveSettings(); }));
+  $('#s-rt').addEventListener('change', (e) => { settings.reminderTime = e.target.value; saveSettings(); });
+  view.querySelector('.switch[data-k]').addEventListener('change', (e) => { settings.keepAwake = e.target.checked; saveSettings(); });
+  $('#s-import').addEventListener('change', importBackup);
+}
+
+const OFFLINE_READY = 'Ready to use offline. Sessions, voices, bells, background sounds and your log all run on this device.';
+const OFFLINE_PENDING = 'Sessions run entirely on this device. Offline mode turns on after the app is opened once from a web address (not a file).';
+const offlineText = (st) =>
+  !st.app ? OFFLINE_PENDING
+    : st.missing ? `The app works offline. Saving the voice recordings to this device: ${st.total - st.missing} of ${st.total}. Keep the app open on Wi-Fi to finish.`
+      : OFFLINE_READY;
+const showOffline = () => checkOffline().then((st) => { const el = $('#s-offline'); if (el) el.textContent = offlineText(st); });
+
+// URLs of every recording, for all natural voices.
+function voiceUrls() {
+  const m = A.voiceManifest();
+  if (!m) return [];
+  const out = [new URL('voice/manifest.json', location.href).href];
+  for (const [id, c] of Object.entries(m.clips)) for (const v of m.voices) if (c[v.id]) out.push(new URL(`voice/${v.id}/${id}.mp3`, location.href).href);
+  for (const kind of ['music', 'nature']) {
+    if (!A.backgroundTracks(kind).length) continue;
+    out.push(new URL(`audio/${kind}/manifest.json`, location.href).href);
+    for (const t of A.backgroundTracks(kind)) out.push(new URL(A.backgroundUrl(kind, t.id), location.href).href);
+  }
+  return out;
+}
+
+async function checkOffline() {
+  const st = { app: false, total: 0, missing: 0 };
+  try {
+    if (!('caches' in window)) return st;
+    const keys = await caches.keys();
+    const k = keys.find((x) => /^stillwell-v\d+$/.test(x));
+    st.app = !!(k && (await (await caches.open(k)).match('./js/app.js')));
+    const want = voiceUrls();
+    const have = new Set((await (await caches.open('stillwell-voice')).keys()).map((r) => r.url));
+    st.total = want.length;
+    st.missing = want.filter((u) => !have.has(u)).length;
+  } catch (_) {}
+  return st;
+}
+
+// Save every recording to the device, a few at a time, while online.
+// When a voice is re-recorded (its rev changes) its old files are replaced.
+let caching = false;
+async function cacheVoices() {
+  const m = A.voiceManifest();
+  if (caching || !m || !('caches' in window) || !location.protocol.startsWith('http')) return;
+  caching = true;
+  try {
+    const cache = await caches.open('stillwell-voice');
+    const revs = load('stillwell.voiceRevs', {});
+    for (const v of m.voices) {
+      if (revs[v.id] && revs[v.id] !== v.rev) {
+        for (const r of await cache.keys()) if (r.url.includes(`/voice/${v.id}/`)) await cache.delete(r);
+      }
+      revs[v.id] = v.rev;
+    }
+    save('stillwell.voiceRevs', revs);
+    const have = new Set((await cache.keys()).map((r) => r.url));
+    const todo = voiceUrls().filter((u) => !have.has(u) || u.endsWith('manifest.json'));
+    if (!todo.length) return;
+    for (let i = 0; i < todo.length; i += 6) {
+      await Promise.all(todo.slice(i, i + 6).map((u) => fetch(u, { cache: 'no-cache' }).then((r) => r.ok && cache.put(u, r)).catch(() => {})));
+      if (i % 60 === 0) showOffline();
+    }
+  } finally {
+    caching = false;
+    showOffline();
+  }
+}
+
+function makeICS() {
+  const [hh, mm] = settings.reminderTime.split(':').map(Number);
+  const d = new Date(); d.setHours(hh, mm, 0, 0);
+  if (d < new Date()) d.setDate(d.getDate() + 1);
+  const p = (n) => String(n).padStart(2, '0');
+  const local = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}T${p(hh)}${p(mm)}00`;
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  return [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Stillwell//Meditation reminder//EN', 'CALSCALE:GREGORIAN',
+    'BEGIN:VEVENT', `UID:stillwell-daily-${Date.now()}@stillwell.local`, `DTSTAMP:${stamp}`,
+    `DTSTART:${local}`, `DURATION:PT${settings.reminderMin}M`, 'RRULE:FREQ=DAILY',
+    'SUMMARY:Meditate', 'DESCRIPTION:Time to sit. Open Stillwell and start a session.',
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Time to meditate', 'TRIGGER:PT0M', 'END:VALARM',
+    'END:VEVENT', 'END:VCALENDAR',
+  ].join('\r\n');
+}
+
+function exportBackup() {
+  download(`stillwell-backup-${dayKey(new Date())}.json`, JSON.stringify({ app: 'stillwell', version: 1, exported: new Date().toISOString(), settings, routines, log }, null, 2), 'application/json');
+}
+
+function importBackup(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  file.text().then((txt) => {
+    try {
+      const data = JSON.parse(txt);
+      if (data.app !== 'stillwell') throw new Error('not a backup');
+      const ids = new Set(routines.map((r) => r.id));
+      (data.routines || []).forEach((r) => !ids.has(r.id) && routines.push(r));
+      const lids = new Set(log.map((x) => x.id));
+      (data.log || []).forEach((x) => !lids.has(x.id) && log.push(x));
+      saveRoutines(); saveLog();
+      toast(`Imported ${plural((data.routines || []).length, 'session')} and ${plural((data.log || []).length, 'log entry')}`.replace('entrys', 'entries'));
+      render();
+    } catch (_) {
+      toast('That file is not a Stillwell backup. Choose a file made with Export backup.');
+    }
+  });
+}
+
+// ===========================================================================
+// Sheets
+// ===========================================================================
+function openSheet(html, onMount) {
+  const root = $('#sheet-root');
+  root.innerHTML = `<div class="scrim" data-action="close-sheet"><div class="sheet" role="dialog" aria-modal="true">${html}</div></div>`;
+  const sheet = $('.sheet', root);
+  onMount && onMount(sheet);
+  const first = sheet.querySelector('button, input, textarea');
+  first && first.focus({ preventScroll: true });
+}
+function closeSheet() { $('#sheet-root').innerHTML = ''; }
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#sheet-root').innerHTML) closeSheet(); });
+
+function confirmSheet({ title, body, ok, danger = true }, fn) {
+  openSheet(`<h2>${esc(title)}</h2><p class="muted">${esc(body)}</p>
+    <div class="bar"><button class="btn quiet" data-action="close-sheet">Cancel</button><button class="btn ${danger ? 'danger' : ''}" id="cf-ok">${esc(ok)}</button></div>`,
+  (s) => $('#cf-ok', s).addEventListener('click', () => { closeSheet(); fn(); }));
+}
+
+function backgroundSelect(kind, current) {
+  const opts = A.backgroundOptions(kind);
+  const sel = opts.some(([v]) => v === current) ? current : 'none';
+  return opts.map(([v, l]) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(l)}</option>`).join('');
+}
+
+function prestart(routine) {
+  const bg = bgOf(settings);
+  const total = totalMinutes(routine.blocks);
+  const draw = (s) => {
+    s.innerHTML = `
+      <h2>${esc(routine.name)}</h2>
+      <p class="muted">${fmtMin(total)}, ${plural(routine.blocks.length, 'practice')}</p>
+      <div style="margin-top:14px">${stripHTML(routine.blocks, { cls: 'tall' })}</div>
+      <div class="stack">
+        ${routine.blocks.map((b) => { const v = VARIANT_BY_ID[b.v]; return `<div class="row"><span class="dot ${v.cat}"></span><span style="flex:1">${esc(v.name)}</span><span class="muted small">${fmtMin(b.min)}</span></div>`; }).join('')}
+      </div>
+      <div class="stack" style="margin-top:22px">
+        <div class="two-col">
+          <div class="field"><label class="lbl" for="ps-music">Music</label><select id="ps-music" class="input" data-bg="music">${backgroundSelect('music', bg.music)}</select></div>
+          <div class="field"><label class="lbl" for="ps-nature">Nature sounds</label><select id="ps-nature" class="input" data-bg="nature">${backgroundSelect('nature', bg.nature)}</select></div>
+        </div>
+      </div>
+      <p class="muted small" style="margin-top:14px">Find a comfortable seat. Headphones help. Keep the screen on and the app open.</p>
+      <div class="bar"><button class="btn quiet" data-action="close-sheet">Not now</button><button class="btn" id="begin">Begin</button></div>`;
+    s.querySelectorAll('select[data-bg]').forEach((el) => el.addEventListener('change', () => { bg[el.dataset.bg] = el.value; }));
+    $('#begin', s).addEventListener('click', () => { closeSheet(); startSession(routine, { bg }); });
+  };
+  openSheet('', draw);
+}
+
+// ===========================================================================
+// Player
+// ===========================================================================
+const P = { on: false };
+const playerEl = $('#player');
+
+function startSession(routine, { bg = bgOf(settings) } = {}) {
+  A.unlockAudio();
+  syncAudioSettings();
+  setSpeechLengths(A.recordedLength);
+  const tl = buildTimeline(routine.blocks, { rate: settings.rate, breathCues: settings.breathCues, intervalMin: settings.intervalMin });
+  Object.assign(P, {
+    on: true, routine, tl, idx: 0, elapsed: 0, since: performance.now(), paused: false,
+    block: -1, phase: null, caption: '', lastSpoken: null, bg, startedAt: new Date().toISOString(), endArmed: false,
+  });
+  playerEl.innerHTML = `
+    <div class="top"><b>${esc(routine.name)}</b><span class="remaining" id="p-rem">${fmtClock(tl.total)}</span></div>
+    <div class="stage">
+      <div class="orb-wrap idle" id="p-orbwrap">
+        <div class="orb-track"></div>
+        <div class="orb" id="p-orb"></div>
+        <div class="orb-text"><span class="phase" id="p-phase"></span><span class="count" id="p-count"></span></div>
+      </div>
+      <p class="caption" id="p-cap"></p>
+    </div>
+    <div class="bottom">
+      <div class="now"><b id="p-block"></b><span id="p-blockleft"></span></div>
+      <div class="ptrack">${stripHTML(routine.blocks)}<div class="fill" id="p-fill">${stripHTML(routine.blocks)}</div></div>
+      <div class="controls">
+        <button data-action="p-end" id="p-end"><span class="ctl-ico">${ICON.stop}</span><span>End</span></button>
+        <button class="main" data-action="p-toggle" id="p-toggle" aria-label="Pause"><span class="ctl-ico">${ICON.pause}</span></button>
+        <button data-action="p-skip"><span class="ctl-ico">${ICON.skip}</span><span>Skip</span></button>
+      </div>
+    </div>`;
+  playerEl.hidden = false;
+  document.body.style.overflow = 'hidden';
+  clearTimeout(window.__ambTest); window.__ambTest = null;
+  A.startBackground(bg);
+  wake(true);
+  clearInterval(P.timer);
+  P.timer = setInterval(tick, 200);
+  tick();
+}
+
+const elapsedNow = () => P.elapsed + (P.paused ? 0 : (performance.now() - P.since) / 1000);
+
+function tick() {
+  if (!P.on) return;
+  const e = elapsedNow();
+  const ev = P.tl.events;
+  while (P.idx < ev.length && ev[P.idx].at <= e) {
+    fire(ev[P.idx], e - ev[P.idx].at);
+    P.idx++;
+  }
+  // load the next few recorded lines a little before they are due
+  for (let i = P.idx; i < ev.length && ev[i].at < e + 12; i++) if (ev[i].type === 'speak') A.prepareSpeech(ev[i].text);
+  // UI
+  const total = P.tl.total;
+  $('#p-rem').textContent = `${fmtClock(total - e)} left`;
+  $('#p-fill').style.clipPath = `inset(0 ${100 - Math.min(100, (e / total) * 100)}% 0 0)`;
+  const b = P.tl.blocks[P.block];
+  if (b) $('#p-blockleft').textContent = `${fmtClock(b.end - e)}`;
+  if (P.phase && P.phase.p !== 'free') {
+    // count up with the voice: 1, 2, 3, 4
+    const n = P.phase.n || Math.round(P.phase.s);
+    const k = Math.min(n, Math.floor(((e - P.phase.at) / P.phase.s) * n) + 1);
+    $('#p-count').textContent = n > 1 ? k : '';
+  }
+  A.voiceDuck(A.isSpeaking());
+  if (e >= total + 0.5) finish(true);
+}
+
+function fire(ev, late) {
+  switch (ev.type) {
+    case 'block': {
+      P.block = ev.index;
+      const b = P.tl.blocks[ev.index];
+      playerEl.dataset.cat = b.cat;
+      $('#p-block').textContent = b.name;
+      A.duckAmbience(b.cat === 'sound');
+      if (b.cat !== 'breath') setIdle();
+      break;
+    }
+    case 'bell':
+      if (late < 3) A.bell(ev.kind);
+      break;
+    case 'phase':
+      setPhase(ev, late);
+      if (ev.tone && late < 1) A.breathTone(ev.p);
+      break;
+    case 'caption':
+      setCaption(ev.text);
+      break;
+    case 'speak':
+      if (!ev.cue) setCaption(ev.text);
+      if (late < 6) {
+        // a count that would overlap the voice is simply left out: never a second sound
+        if (!(ev.cue && A.isSpeaking())) A.speak(ev.text);
+        P.lastSpoken = { text: ev.text, at: ev.at };
+      }
+      break;
+  }
+}
+const lastPhaseKind = () => (P.phase ? P.phase.p : 'in');
+
+const SCALE = { in: 0.92, in2: 1, hold: null, 'hold-empty': null, out: 0.5, rest: null, free: 0.52 };
+function setPhase(ev, late = 0) {
+  if (ev.cycle === 0 && ev === firstPhaseOfBlock(ev)) setCaption('');
+  P.phase = ev;
+  const wrap = $('#p-orbwrap'), orb = $('#p-orb');
+  if (ev.p === 'free') { setIdle(); return; }
+  wrap.classList.remove('idle');
+  const target = SCALE[ev.p];
+  if (target != null) {
+    orb.style.transitionDuration = `${Math.max(0.2, ev.s - late)}s`;
+    orb.style.transform = `scale(${target})`;
+  }
+  $('#p-phase').textContent = ev.label;
+}
+function firstPhaseOfBlock(ev) {
+  return P.tl.events.find((x) => x.type === 'phase' && x.block === ev.block);
+}
+function setIdle() {
+  P.phase = null;
+  const wrap = $('#p-orbwrap'), orb = $('#p-orb');
+  if (!wrap) return;
+  orb.style.transitionDuration = '1.5s';
+  orb.style.transform = '';
+  wrap.classList.add('idle');
+  $('#p-phase').textContent = '';
+  $('#p-count').textContent = '';
+}
+
+function setCaption(text) {
+  if (text === P.caption) return;
+  P.caption = text;
+  const cap = $('#p-cap');
+  cap.classList.add('fade');
+  setTimeout(() => { cap.textContent = text; cap.classList.remove('fade'); }, 450);
+}
+
+function togglePause() {
+  if (!P.on) return;
+  const btn = $('#p-toggle');
+  if (!P.paused) {
+    P.elapsed = elapsedNow();
+    P.paused = true;
+    // a recorded line freezes with the audio clock and carries on after
+    if (!A.speechKeepsPlace()) A.stopSpeech();
+    A.suspendAudio();
+    const orb = $('#p-orb');
+    orb.style.transform = getComputedStyle(orb).transform;
+    orb.style.transitionDuration = '0s';
+    btn.innerHTML = `<span class="ctl-ico">${ICON.play}</span>`;
+    btn.setAttribute('aria-label', 'Resume');
+    setCaption('Paused. Take your time.');
+  } else {
+    P.paused = false;
+    P.since = performance.now();
+    A.resumeAudio();
+    const e = elapsedNow();
+    if (P.phase) setPhase(P.phase, e - P.phase.at);
+    if (!A.speechKeepsPlace() && P.lastSpoken && e - P.lastSpoken.at < 12) A.speak(P.lastSpoken.text);
+    if (P.lastSpoken) setCaption(P.lastSpoken.text);
+    btn.innerHTML = `<span class="ctl-ico">${ICON.pause}</span>`;
+    btn.setAttribute('aria-label', 'Pause');
+  }
+}
+
+function skipBlock() {
+  if (!P.on) return;
+  const next = P.tl.blocks[P.block + 1];
+  const to = next ? next.start : Math.max(elapsedNow(), P.tl.total - 12);
+  A.stopSpeech();
+  P.elapsed = to;
+  P.since = performance.now();
+  while (P.idx < P.tl.events.length && P.tl.events[P.idx].at < to) {
+    const ev = P.tl.events[P.idx];
+    if (ev.type === 'block') fire(ev, 99);
+    P.idx++;
+  }
+  if (P.paused) togglePause();
+  tick();
+}
+
+function armEnd() {
+  if (!P.on) return;
+  const btn = $('#p-end');
+  if (P.endArmed) return finish(false);
+  P.endArmed = true;
+  btn.lastElementChild.textContent = 'Tap again';
+  setTimeout(() => { if (P.on) { P.endArmed = false; btn.lastElementChild.textContent = 'End'; } }, 3000);
+}
+
+function finish(completed) {
+  if (!P.on) return;
+  const actual = Math.min(elapsedNow(), P.tl.total);
+  P.on = false;
+  clearInterval(P.timer);
+  if (!completed) { A.stopSpeech(); A.bell('transition'); }
+  A.stopAmbience(completed ? 6 : 2);
+  wake(false);
+
+  if (actual < 20) {
+    closePlayer();
+    toast('Session ended before 20 seconds, so it was not logged.');
+    return;
+  }
+  const entry = {
+    id: uid('l'), start: P.startedAt, end: new Date().toISOString(), name: P.routine.name,
+    routineId: P.routine.id || null, blocks: P.routine.blocks.map((b) => ({ v: b.v, min: b.min })),
+    plannedSec: P.tl.total, actualSec: Math.round(actual), completed,
+  };
+  log.push(entry);
+  saveLog();
+
+  playerEl.innerHTML = `
+    <div class="top"><b>${esc(P.routine.name)}</b><span></span></div>
+    <div class="stage">
+      <div class="done">
+        <h1>${completed ? 'Well done.' : 'Session ended.'}</h1>
+        <p class="muted" style="color:#93A39A">${completed ? `You meditated for ${fmtMin(Math.round(actual / 6) / 10)}.` : `You sat for ${fmtClock(actual)}. That still counts.`} It's saved in your log.</p>
+      </div>
+      <div style="width:100%;max-width:440px;display:grid;gap:14px">
+        <span class="lbl" style="color:var(--night-text);text-align:center">How do you feel now?</span>
+        <div class="moods" id="p-moods">${MOODS.map((m) => `<button data-mood="${m.v}" aria-pressed="false" style="color:var(--night-text);border-color:#33413C">${moodFace(m)}<span>${m.label}</span></button>`).join('')}</div>
+        <textarea class="input" id="p-note" placeholder="A note for your log (optional)" style="background:var(--night-2);border-color:#33413C;color:var(--night-text)"></textarea>
+      </div>
+    </div>
+    <div class="bottom"><button class="btn block" id="p-done" style="background:var(--night-text);color:var(--night)">Save and close</button></div>`;
+  let mood = null;
+  playerEl.querySelectorAll('[data-mood]').forEach((b) => b.addEventListener('click', () => {
+    mood = Number(b.dataset.mood);
+    playerEl.querySelectorAll('[data-mood]').forEach((x) => {
+      const on = x === b;
+      x.setAttribute('aria-pressed', on);
+      x.style.background = on ? 'var(--night-text)' : 'transparent';
+      x.style.color = on ? 'var(--night)' : 'var(--night-text)';
+    });
+  }));
+  $('#p-done').addEventListener('click', () => {
+    entry.mood = mood;
+    entry.note = $('#p-note').value.trim();
+    saveLog();
+    closePlayer();
+    toast('Saved to your log');
+  });
+}
+
+function closePlayer() {
+  playerEl.hidden = true;
+  playerEl.innerHTML = '';
+  document.body.style.overflow = '';
+  render();
+}
+
+// Screen wake lock keeps timers and audio running.
+let wakeLock = null;
+async function wake(on) {
+  try {
+    if (on && settings.keepAwake && 'wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
+    else if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch (_) {}
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && P.on) { wake(true); tick(); }
+});
+
+// ===========================================================================
+// Event delegation
+// ===========================================================================
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-action]');
+  if (!el) return;
+  const a = el.dataset.action;
+  const id = el.dataset.id;
+  const i = Number(el.dataset.i);
+
+  switch (a) {
+    case 'close-sheet': if (e.target === el || el.tagName === 'BUTTON') closeSheet(); break;
+    case 'quick': {
+      const v = VARIANT_BY_ID[el.dataset.v];
+      startSession({ id: null, name: `One minute: ${v.name}`, blocks: [{ v: v.id, min: 1 }] }, { bg: bgOf(settings) });
+      break;
+    }
+    case 'prestart': { const r = findRoutine(id); if (r) prestart(r); break; }
+    case 'try': {
+      const v = VARIANT_BY_ID[el.dataset.v];
+      prestart({ id: null, name: v.name, blocks: [{ v: v.id, min: v.def }] });
+      break;
+    }
+    // --- build
+    case 'new': draft = newDraft(); break;
+    case 'target': draft.target = Number(el.dataset.t); renderBuild(); break;
+    case 'cat': buildCat = el.dataset.c; renderBuild(); break;
+    case 'add': addVariant(el.dataset.v); break;
+    case 'inc': case 'dec': {
+      const b = draft.blocks[i];
+      const [lo, hi] = VARIANT_BY_ID[b.v].range;
+      b.min = clamp(b.min + (a === 'inc' ? 1 : -1), lo, hi);
+      renderBuild();
+      break;
+    }
+    case 'mvup': case 'mvdown': {
+      const j = a === 'mvup' ? i - 1 : i + 1;
+      [draft.blocks[i], draft.blocks[j]] = [draft.blocks[j], draft.blocks[i]];
+      renderBuild();
+      break;
+    }
+    case 'rm': draft.blocks.splice(i, 1); renderBuild(); break;
+    case 'suggest': draft.blocks = suggestBlocks(draft.target); renderBuild(); break;
+    case 'fit': draft.blocks = fitBlocks(draft.blocks, draft.target); renderBuild(); break;
+    case 'clear': draft = { ...newDraft(), target: draft.target }; renderBuild(); break;
+    case 'save-draft': { const r = saveDraft(); if (r) { toast(`Saved "${r.name}"`); location.hash = '#/sessions'; draft = null; } break; }
+    case 'start-draft': {
+      const r = saveDraft();
+      if (r) prestart(r);
+      break;
+    }
+    // --- sessions
+    case 'edit': draft = null; location.hash = `#/build/${id}`; break;
+    case 'dup': {
+      const r = findRoutine(id);
+      draft = { id: null, name: `${r.name} (copy)`, target: totalMinutes(r.blocks), blocks: r.blocks.map((b) => ({ ...b })) };
+      location.hash = '#/build';
+      break;
+    }
+    case 'del': {
+      const r = routines.find((x) => x.id === id);
+      confirmSheet({ title: `Delete "${r.name}"?`, body: 'The session is removed from this device. Your log entries for it stay.', ok: 'Delete session' }, () => {
+        routines = routines.filter((x) => x.id !== id); saveRoutines(); render(); toast('Session deleted');
+      });
+      break;
+    }
+    // --- log
+    case 'del-entry':
+      confirmSheet({ title: 'Delete this log entry?', body: 'This cannot be undone.', ok: 'Delete entry' }, () => {
+        log = log.filter((x) => x.id !== id); saveLog(); render();
+      });
+      break;
+    case 'export-csv': exportCSV(); break;
+    // --- settings
+    case 'set': {
+      const k = el.dataset.k;
+      settings[k] = el.dataset.val;
+      saveSettings();
+      renderSettings();
+      break;
+    }
+    case 'test-voice': A.unlockAudio(); syncAudioSettings(); A.stopSpeech(); A.speak(VOICE_SAMPLE); break;
+    case 'test-amb':
+      A.unlockAudio(); syncAudioSettings(); A.startBackground(bgOf(settings));
+      clearTimeout(window.__ambTest);
+      window.__ambTest = setTimeout(() => { window.__ambTest = null; if (!P.on) A.stopAmbience(3); }, 20000);
+      break;
+    case 'test-bell': A.unlockAudio(); syncAudioSettings(); A.bell('transition'); break;
+    case 'ics': download('stillwell-daily-reminder.ics', makeICS(), 'text/calendar'); toast('Open the downloaded file to add the reminder'); break;
+    case 'backup': exportBackup(); break;
+    case 'erase':
+      confirmSheet({ title: 'Erase everything?', body: 'Deletes all your saved sessions, your whole log and your settings from this device. Export a backup first if you might want them. This cannot be undone.', ok: 'Erase everything' }, () => {
+        Object.values(KEYS).forEach((k) => localStorage.removeItem(k));
+        settings = { ...DEFAULT_SETTINGS }; routines = []; log = [];
+        syncAudioSettings(); render(); toast('All data erased');
+      });
+      break;
+    // --- player
+    case 'p-toggle': togglePause(); break;
+    case 'p-skip': skipBlock(); break;
+    case 'p-end': armEnd(); break;
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  if (!P.on || e.target.matches('input, textarea')) return;
+  if (e.code === 'Space') { e.preventDefault(); togglePause(); }
+});
+
+// Voices load asynchronously in most browsers.
+if (window.speechSynthesis) {
+  speechSynthesis.onvoiceschanged = () => { if (currentRoute().name === 'settings' && !$('#sheet-root').innerHTML) renderSettings(); };
+}
+
+// Offline support
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+// ask the browser not to clear our data under storage pressure
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+render();
+// natural voices: read the list of recordings, then save them all for offline use
+Promise.all([A.loadVoices(), A.loadBackgrounds()]).then(() => {
+  if (currentRoute().name === 'settings' && !$('#sheet-root').innerHTML) renderSettings();
+  setTimeout(cacheVoices, 1500);
+});
+window.addEventListener('online', () => cacheVoices());

@@ -1,0 +1,75 @@
+# Stillwell
+
+A personal meditation app. Combine breathing, body scan, sounds, mindfulness and affirmations into sessions of any length, start a one-minute pause, and keep a log of every sit.
+
+It is a plain web app (HTML, CSS, JavaScript, no build step) that installs on a phone or laptop and works fully offline.
+
+## Run it on this Mac
+
+```bash
+cd "/Users/priya/Claude projects/Personal Meditation app" && python3 -m http.server 8765 --bind 127.0.0.1
+```
+
+Then open http://localhost:8765. Opening `index.html` directly as a file won't work, because browsers block the app's scripts and offline mode on `file://` pages.
+
+## What's inside
+
+| Practice type | Variants |
+|---|---|
+| Breathing | Box (4-4-4-4), 4-7-8, coherent (5.5/5.5), long exhale (4-6), physiological sigh, alternate nostril |
+| Body scan | Full body scan (5–30 min), quick check-in (1–5 min), tense and release |
+| Sounds & senses | Sounds around you, quick listening, 5-4-3-2-1 grounding |
+| Mindfulness | One-minute pause, mindful breathing (2–30 min), breath counting, thoughts as clouds, open awareness, loving-kindness, S.T.O.P., silent sitting |
+| Affirmations | One kind phrase (1–2 min), calm and safe, kindness to myself, steady confidence, gratitude, morning intention, letting the day go |
+
+- **Build**: pick a target length (5–45 min or any number), add practices, adjust minutes, reorder. "Suggest a mix" fills the time for you, and "Fit to N min" rescales what you picked.
+- **Player**: one flowing session. Posture is set once at the start; between practices there is a single comfort check (no bell), and one shared closing at the end. Spoken guidance in a natural recorded voice (two female, one male, chosen in Settings). Breathing is counted aloud for the first two rounds ("Breathe in, two, three, four"), then a soft ping marks each change (in, hold, out, hold); Settings can count every round or use pings only. Affirmations and loving-kindness gently repeat the phrase every 15–20 seconds instead of leaving long silences. Background music (8 tracks) and nature sounds (6) can play together, softly under the voice, dipping while it speaks and fading out during sound practices. Pause, skip and end are all supported.
+- **Log**: date, time, practices, length, completed or ended early, how you felt, and a note. Also day streak, weekly minutes and a 16-week calendar. Export as CSV.
+- **Reminder**: Settings, then Daily reminder, then Add to calendar. This creates a repeating calendar event with an alert, so it fires even when the app is closed.
+
+Scripts are original, written for this app. They follow well-known public techniques (UCLA MARC-style breath, sound and body practice; Dr Weil's 4-7-8; box breathing; resonance breathing at about 5.5 breaths a minute).
+
+## Offline
+
+- After the first visit over http(s), a service worker stores every file on the device (`sw.js`).
+- A whole session is planned when you press Begin and timed by the device clock. Bells and background sounds are generated on the device. No network is used during a meditation.
+- Speech uses recordings stored in `voice/` (about 16 MB for both voices). The app saves them all to the device in the background the first time it is opened online; Settings shows the progress. Device voices are still available as a fallback, and Settings marks any that need the internet.
+- Sessions, log and settings live in this browser's storage on this device. Use Settings, then Export backup, to keep a copy or move to another device.
+
+## Getting it on your phone
+
+Offline mode and keep-screen-on only work from an **https** address (or localhost), so the app needs to be hosted somewhere. Free options: GitHub Pages, Netlify, Cloudflare Pages. Upload this folder as is. Then on the phone, open the address and use **Add to Home Screen** (Safari: Share menu; Chrome: menu). From then on it opens like an app and runs with no connection.
+
+Tips: keep the screen on during a session. "Keep screen on" in Settings does this where the browser supports it. Locking the phone pauses web apps.
+
+## Editing content
+
+All practices and ready-made sessions are in `js/content.js`.
+- Breathing variants have a `pattern` of phases (seconds).
+- Guided variants have `steps`. Each step's `w` sets its share of the time. Its `min` means the step is only included when the practice is at least that many minutes long.
+
+After changing files, change `VERSION` in `sw.js` so installed copies pick up the update.
+
+## Natural voices
+
+Every spoken line is recorded ahead of time with [Kokoro](https://github.com/thewh1teagle/kokoro-onnx), an open-source voice model that runs on this Mac, and saved as an MP3 named after the line (`voice/<voice>/<line id>.mp3`). `voice/manifest.json` lists each recording's length, so the session timeline is exact.
+
+After editing any script text, record the new lines (existing ones are skipped, removed ones deleted), then bump `VERSION` in `sw.js`:
+
+```bash
+~/.cache/stillwell-voice/.venv/bin/python -I tools/record_voices.py
+```
+
+Setup steps for a new machine, and the voice and speed settings, are at the top of `tools/record_voices.py`. Lines that have no recording yet are read by the device voice instead. To compare voices, `--samples samples` writes a short clip for each voice in `SAMPLE_VOICES`; to switch, change `model` in `VOICES`, bump `FX_VERSION`, and run the script with `--force`. Each recording is slowed slightly, given longer pauses between sentences, warmed and placed in a soft room (`calm_fx`).
+
+## ElevenLabs voices (paid, optional)
+
+`tools/record_elevenlabs.py` records the same lines with ElevenLabs voices, with no reverb or tone shaping, only longer pauses between sentences and even loudness. One credit per character: about 11,600 per voice for the whole app, so two voices fit the Starter plan's 30,000 a month. The script prints the cost and sends nothing until you add `--yes`, and it skips lines that already have a recording.
+
+The API key lives in `~/.cache/stillwell-voice/elevenlabs.key`, outside the app folder, because the app folder is served to the browser. Recordings are kept on this Mac; the app never contacts ElevenLabs.
+
+## Music and nature sounds
+
+`audio/music/` (8 loops) and `audio/nature/` (6 loops) are composed by `tools/make_music.py`: everything is synthesised on this Mac, nothing is downloaded, so there are no licences to worry about. Each loop is seamless. Rebuild with `~/.cache/stillwell-voice/.venv/bin/python -I tools/make_music.py build`, or `samples` for 45-second previews in `samples/`.
+
+The `tools/` and `samples/` folders aren't needed by the app and can be left out when hosting it.

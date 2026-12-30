@@ -1,0 +1,330 @@
+// Turns a list of blocks into one flowing, timed session for the player.
+//
+// Flow rules (from studying well-regarded guided recordings):
+// - posture and arrival lines only once, at the start of the session;
+// - between practices: no bell, one short comfort check, then straight in;
+// - breathing is counted aloud ("Breathe in, two, three, four"), one cue
+//   per change, no extra tones while the voice is counting;
+// - one closing for the whole session, with room to come back slowly.
+import { VARIANT_BY_ID, REMINDERS } from './content.js';
+
+const CLOSING_SHORT = 'Gently, come back.';
+const CLOSING_MID = 'Take this calm with you. When you are ready, gently open your eyes.';
+const CLOSING_LONG = [
+  ['Now let go of any practice, and simply rest.', 7],
+  ['Feel your whole body, sitting here, breathing.', 7],
+  ['Notice the sounds around you, and the space you are in.', 6],
+  ['Take this calm with you into your day. When you are ready, gently open your eyes.', 4],
+];
+const CHECKS = [
+  'Check that you are still comfortable.',
+  'Make sure you are still comfortable, and settle again.',
+  'Notice if your body needs to adjust. Then settle again.',
+];
+export const COUNT_WORDS = ['two', 'three', 'four', 'five', 'six', 'seven', 'eight'];
+const BREATH_SHORT_OUTRO = 'Now breathe naturally.';
+const PING_CAPTION = 'Keep going with the soft pings, following the circle.';
+const COUNTED_ROUNDS = 2; // for 'count-then-ping'
+export const VOICE_SAMPLE = 'Take a slow breath in. And let it go.';
+
+// When a recorded voice is in use, the real length of each clip is known;
+// the player hands that lookup in here so the timeline is exact.
+let lengthOf = null;
+export function setSpeechLengths(fn) {
+  lengthOf = fn;
+}
+
+// Speech length (seconds): the recording's real length when there is one,
+// otherwise a rough estimate for a device voice at the given rate.
+export function estSpeech(text, rate = 0.85) {
+  if (!text) return 0;
+  const known = lengthOf && lengthOf(text);
+  if (known) return known;
+  const words = text.trim().split(/\s+/).length;
+  const sentences = (text.match(/[.!?]/g) || []).length;
+  return words / (2.9 * rate) + sentences * 0.35;
+}
+
+// Older settings names for the breathing cues.
+export function cueMode(v) {
+  return { voice: 'count', 'voice-then-tone': 'count-then-ping', tone: 'ping', quiet: 'ping', 'count-then-quiet': 'count-then-ping' }[v] || v || 'count-then-ping';
+}
+
+function closingFor(totalSec, rate) {
+  if (totalSec <= 90) return { lines: [[CLOSING_SHORT, 2]], sec: estSpeech(CLOSING_SHORT, rate) + 3 };
+  if (totalSec < 240) return { lines: [[CLOSING_MID, 3]], sec: estSpeech(CLOSING_MID, rate) + 4 };
+  const sec = CLOSING_LONG.reduce((a, [t, g]) => a + estSpeech(t, rate) + g, 0) + 1;
+  return { lines: CLOSING_LONG, sec };
+}
+
+/**
+ * @param blocks [{ v, min }]
+ * @param opts { rate, breathCues: 'count-then-ping' | 'count' | 'ping', intervalMin }
+ * @returns { total, blocks: [{ start, end, v, cat, name }], events: [...] }
+ *   event: { at, type: 'speak'|'bell'|'phase'|'block'|'caption', ... }
+ */
+export function buildTimeline(blocks, opts = {}) {
+  const rate = opts.rate ?? 0.85;
+  const mode = cueMode(opts.breathCues);
+  const events = [];
+  const outBlocks = [];
+  const valid = blocks.filter((b) => VARIANT_BY_ID[b.v]);
+  const totalSec = valid.reduce((a, b) => a + Math.round(b.min * 60), 0);
+  const closing = closingFor(totalSec, rate);
+  const short = totalSec <= 90;
+  let t = 0;
+
+  valid.forEach((b, i) => {
+    const variant = VARIANT_BY_ID[b.v];
+    const dur = Math.round(b.min * 60);
+    const start = t;
+    outBlocks.push({ start, end: start + dur, v: variant.id, cat: variant.cat, name: variant.name, min: b.min });
+    const bi = outBlocks.length - 1;
+    events.push({ at: start, type: 'block', index: bi });
+
+    let lead;
+    if (i === 0) {
+      events.push({ at: start, type: 'bell', kind: 'start' });
+      lead = short ? 3 : 4;
+    } else {
+      // one short comfort check instead of re-settling
+      const check = CHECKS[(i - 1) % CHECKS.length];
+      events.push({ at: start + 1, type: 'speak', text: check, block: bi });
+      lead = 1 + estSpeech(check, rate) + 2.5;
+    }
+    const reserveEnd = i === valid.length - 1 ? closing.sec : 1.5;
+    const avail = Math.max(10, dur - lead - reserveEnd);
+    const ctx = { rate, mode, first: i === 0, short: b.min <= 1 };
+    const local =
+      variant.cat === 'breath' && variant.pattern ? breathingEvents(variant, avail, ctx) : scriptedEvents(variant, avail, b.min, ctx);
+    local.forEach((e) => events.push({ ...e, at: start + lead + e.at, block: bi }));
+    t = start + dur;
+  });
+
+  const total = t;
+  if (total > 0) {
+    let at = total - closing.sec + 0.5;
+    for (const [text, gap] of closing.lines) {
+      events.push({ at, type: 'speak', text, block: outBlocks.length - 1, closing: true });
+      at += estSpeech(text, rate) + gap;
+    }
+    events.push({ at: total, type: 'bell', kind: 'end' });
+  }
+
+  // optional interval bells, kept away from speech-heavy moments
+  const iv = (opts.intervalMin || 0) * 60;
+  if (iv > 0) {
+    for (let at = iv; at < total - closing.sec - 10; at += iv) {
+      const nearStart = outBlocks.some((b) => Math.abs(b.start - at) < 20);
+      if (!nearStart) events.push({ at, type: 'bell', kind: 'interval' });
+    }
+  }
+
+  events.sort((a, b) => a.at - b.at || order(a) - order(b));
+  return { total, blocks: outBlocks, events };
+}
+
+function order(e) {
+  return { block: 0, bell: 1, phase: 2, speak: 3 }[e.type] ?? 4;
+}
+
+// ---------------------------------------------------------------------------
+// Breathing: intro, counted rounds, then the outro.
+// Exactly one sound per phase change: the spoken phase word (plus counts)
+// in the first rounds, then a single soft ping at every change.
+// ---------------------------------------------------------------------------
+function breathingEvents(v, avail, { rate, mode, short }) {
+  const ev = [];
+  const outro = short ? BREATH_SHORT_OUTRO : v.outro;
+  const introLen = estSpeech(v.intro, rate) + 2;
+  const outroLen = estSpeech(outro, rate) + 2;
+  ev.push({ at: 0, type: 'speak', text: v.intro });
+
+  const cycleLen = v.pattern.reduce((s, p) => s + p.s, 0);
+  let at = introLen;
+  const stopBy = avail - outroLen;
+  let cycle = 0;
+  const counted = mode === 'ping' ? 0 : mode === 'count' ? Infinity : COUNTED_ROUNDS;
+  const emit = (ph, idx) => {
+    const voiced = cycle < counted;
+    if (idx === 0 && cycle === counted && cycle > 0) ev.push({ at: at + 0.1, type: 'caption', text: PING_CAPTION });
+    const toneIt = !voiced && ph.p !== 'rest';
+    ev.push({ at, type: 'phase', p: ph.p, s: ph.s, label: ph.label || phaseLabel(ph.p), tone: toneIt, cycle, n: ph.n || 0 });
+    if (voiced && ph.say) {
+      ev.push({ at: at + 0.02, type: 'speak', text: ph.say, cue: true });
+      const n = ph.n || 0;
+      const step = n ? ph.s / n : 0;
+      const wordEnd = at + 0.02 + estSpeech(ph.say, rate);
+      for (let k = 2; k <= n; k++) {
+        const cAt = at + (k - 1) * step;
+        if (cAt < wordEnd + 0.08) continue; // the phase word is still being said
+        ev.push({ at: cAt, type: 'speak', text: COUNT_WORDS[k - 2], cue: true, count: k });
+      }
+    }
+    at += ph.s;
+  };
+  while (at + cycleLen <= stopBy || cycle === 0) {
+    v.pattern.forEach(emit);
+    cycle++;
+  }
+  // Use the time left with a part round that ends on an out-breath,
+  // rather than a long gap before the outro.
+  let lastOut = -1;
+  let t = at;
+  v.pattern.forEach((ph, i) => { t += ph.s; if (t <= stopBy && ph.p === 'out') lastOut = i; });
+  if (lastOut >= 0) v.pattern.slice(0, lastOut + 1).forEach(emit);
+  ev.push({ at, type: 'phase', p: 'free', s: 4, label: '' });
+  ev.push({ at: at + 0.8, type: 'speak', text: outro });
+  return ev;
+}
+
+function phaseLabel(p) {
+  return { in: 'Breathe in', in2: 'A little more', hold: 'Hold', 'hold-empty': 'Hold', out: 'Breathe out', rest: 'Rest' }[p] || '';
+}
+
+// ---------------------------------------------------------------------------
+// Guided practices: steps share the time by weight, silence grows with it.
+// ---------------------------------------------------------------------------
+function scriptedEvents(v, avail, minutes, { rate, first }) {
+  let steps = v.steps.filter((s) => (s.min || 0) <= minutes && (first || !s.settle));
+  const thenLen = (s) => (s.then || []).reduce((a, f) => a + f.after + estSpeech(f.text, rate), 0);
+  const lenOf = (s) => estSpeech(s.text, rate) + thenLen(s) + 1;
+  const minQuiet = v.minQuiet ?? (v.cat === 'affirm' ? 8 : 0);
+  const echo = v.echo ?? (v.cat === 'affirm' ? 14 : 0);
+
+  // drop optional steps (highest `min` first) until the speech fits and
+  // every step keeps at least minQuiet seconds of silence after it
+  const fits = () => {
+    const speech = steps.reduce((a, s) => a + lenOf(s), 0);
+    return speech <= avail && (avail - speech) / steps.length >= minQuiet;
+  };
+  while (!fits() && steps.length > 2) {
+    let drop = -1;
+    let best = -1;
+    steps.forEach((s, i) => {
+      if (i === 0 || i === steps.length - 1) return;
+      if ((s.min || 0) >= best) { best = s.min || 0; drop = i; }
+    });
+    if (drop < 0) break;
+    steps = steps.filter((_, i) => i !== drop);
+  }
+
+  const speech = steps.reduce((a, s) => a + lenOf(s), 0);
+  const silence = Math.max(0, avail - speech);
+  const W = steps.reduce((a, s) => a + (s.w || 1), 0);
+  const pool = v.silent ? [] : REMINDERS[v.cat] || [];
+  let ri = Math.floor(Math.random() * Math.max(1, pool.length));
+  const ev = [];
+  let at = 0;
+
+  steps.forEach((s) => {
+    const len = lenOf(s);
+    const slot = len + (silence * (s.w || 1)) / W;
+    if (s.text) ev.push({ at, type: 'speak', text: s.text });
+    let ft = at + estSpeech(s.text, rate);
+    for (const f of s.then || []) {
+      ft += f.after;
+      ev.push({ at: ft, type: 'speak', text: f.text });
+      ft += estSpeech(f.text, rate);
+    }
+
+    // practices with `echo`: softly repeat the phrase every `echo` seconds
+    // of silence, rather than leaving long gaps
+    const quiet = slot - len;
+    if (echo) {
+      const phrase = s.then && s.then.length ? s.then[s.then.length - 1].text : s.text;
+      const plen = estSpeech(phrase, rate);
+      let et = ft + echo;
+      while (s.echo !== false && phrase && et + plen + echo * 0.8 <= at + slot) {
+        ev.push({ at: et, type: 'speak', text: phrase, echo: true });
+        et += plen + echo;
+      }
+    } else if (pool.length && quiet > 90) {
+      const n = Math.floor(quiet / 90);
+      for (let k = 1; k <= n; k++) {
+        ev.push({ at: at + len + (quiet * k) / (n + 1), type: 'speak', text: pool[ri % pool.length], reminder: true });
+        ri++;
+      }
+    }
+    at += slot;
+  });
+  return ev;
+}
+
+export function totalMinutes(blocks) {
+  return blocks.reduce((a, b) => a + b.min, 0);
+}
+
+// Simple "make one for me": share a target length across the four practice types.
+export function suggestBlocks(targetMin) {
+  if (targetMin <= 1) return [{ v: 'pause1', min: 1 }];
+  if (targetMin <= 3) return [{ v: 'sigh', min: 1 }, { v: 'breath-aware', min: targetMin - 1 }];
+  if (targetMin <= 6)
+    return [
+      { v: 'box', min: 2 },
+      { v: 'scan-quick', min: Math.max(1, targetMin - 4) },
+      { v: 'listen-quick', min: 2 },
+    ].filter((b) => b.min > 0);
+  const breath = Math.max(2, Math.round(targetMin * 0.15));
+  const sound = Math.max(2, Math.round(targetMin * 0.2));
+  const body = Math.max(3, Math.round(targetMin * 0.35));
+  const mind = Math.max(2, targetMin - breath - sound - body);
+  return [
+    { v: targetMin >= 15 ? 'coherent' : 'calm46', min: breath },
+    { v: 'scan-full', min: Math.max(5, body) },
+    { v: 'sounds', min: sound },
+    { v: 'breath-aware', min: mind },
+  ].map((b) => ({ ...b, min: Math.min(b.min, VARIANT_BY_ID[b.v].range[1]) }));
+}
+
+// Scale blocks to hit a target length, honouring each practice's allowed range.
+export function fitBlocks(blocks, targetMin) {
+  if (!blocks.length) return blocks;
+  const cur = totalMinutes(blocks);
+  if (cur === targetMin) return blocks;
+  const out = blocks.map((b) => {
+    const [lo, hi] = VARIANT_BY_ID[b.v].range;
+    return { ...b, min: clamp(Math.round((b.min * targetMin) / cur), lo, hi) };
+  });
+  // nudge one minute at a time until we hit the target (or can't)
+  let diff = targetMin - totalMinutes(out);
+  let guard = 200;
+  while (diff !== 0 && guard--) {
+    const step = Math.sign(diff);
+    const idx = out
+      .map((b, i) => i)
+      .sort((a, b) => (step > 0 ? out[a].min - out[b].min : out[b].min - out[a].min))
+      .find((i) => {
+        const [lo, hi] = VARIANT_BY_ID[out[i].v].range;
+        const n = out[i].min + step;
+        return n >= lo && n <= hi;
+      });
+    if (idx === undefined) break;
+    out[idx].min += step;
+    diff -= step;
+  }
+  return out;
+}
+
+export const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+
+// Every line the app can speak, for recording the natural voices.
+export function allSpokenLines() {
+  const out = new Set([CLOSING_SHORT, CLOSING_MID, ...CLOSING_LONG.map((c) => c[0]), ...CHECKS, ...COUNT_WORDS, BREATH_SHORT_OUTRO, VOICE_SAMPLE]);
+  const add = (t) => t && out.add(t);
+  for (const v of Object.values(VARIANT_BY_ID)) {
+    add(v.intro); add(v.outro);
+    (v.pattern || []).forEach((p) => add(p.say));
+    (v.steps || []).forEach((s) => { add(s.text); (s.then || []).forEach((f) => add(f.text)); });
+  }
+  Object.values(REMINDERS).flat().forEach(add);
+  return [...out];
+}
+
+// Stable short id for a line (FNV-1a over UTF-8). Recording files are named by it.
+export function lineId(text) {
+  const bytes = new TextEncoder().encode(text.trim().replace(/\s+/g, ' '));
+  let h = 0x811c9dc5;
+  for (const b of bytes) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+  return h.toString(16).padStart(8, '0');
+}
