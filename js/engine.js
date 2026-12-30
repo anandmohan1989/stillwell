@@ -137,14 +137,19 @@ export function pickDaily(b, i = 0, date = new Date()) {
   const v = VARIANT_BY_ID[b.v];
   if (!v || !v.surprise) return v;
   const pool = surprisePool(v.cat);
-  const fits = pool.filter((p) => p.range[0] <= b.min && b.min <= p.range[1]);
+  // set by rounds: any practice that allows that many rounds; else by minutes
+  const fits = isRounds(b)
+    ? pool.filter((p) => p.pattern && maxRounds(p) >= b.rounds)
+    : pool.filter((p) => p.range[0] <= b.min && b.min <= p.range[1]);
   const list = fits.length ? fits : pool;
   const day = `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
   return list[parseInt(lineId(`${day}:${v.cat}:${i}`), 16) % list.length];
 }
 
 // Breathing set by rounds rather than minutes.
-export const isRounds = (b) => b.rounds > 0 && !!VARIANT_BY_ID[b.v]?.pattern;
+// whether a practice can be set by rounds: paced breathing, or Surprise breathing
+export const canRounds = (v) => !!v && (!!v.pattern || (v.surprise && v.cat === 'breath'));
+export const isRounds = (b) => b.rounds > 0 && canRounds(VARIANT_BY_ID[b.v]);
 export const cycleSec = (v) => v.pattern.reduce((s, p) => s + p.s, 0);
 // seconds a breathing practice needs for `rounds` rounds: intro, rounds, outro
 function breathingSec(v, rounds, { rate, short }) {
@@ -156,7 +161,9 @@ export function roundsMinutes(v, rounds, rate = 0.85) {
   return Math.round(((5 + breathingSec(v, rounds, { rate, short: false }) + 1.5) / 60) * 10) / 10;
 }
 // the most rounds that keep a practice within its longest allowed length
-export const maxRounds = (v) => Math.max(1, Math.floor((v.range[1] * 60 - 25) / cycleSec(v)));
+export const maxRounds = (v) => (v.surprise
+  ? Math.max(...surprisePool(v.cat).filter((p) => p.pattern).map(maxRounds))
+  : Math.max(1, Math.floor((v.range[1] * 60 - 25) / cycleSec(v))));
 
 function breathingEvents(v, avail, { rate, mode, short, rounds }) {
   const ev = [];

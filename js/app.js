@@ -1,5 +1,5 @@
 import { CATEGORIES, CATEGORY_ORDER, VARIANTS, VARIANT_BY_ID, PRESETS, QUICK, SURPRISE } from './content.js';
-import { buildTimeline, totalMinutes, suggestBlocks, fitBlocks, clamp, setSpeechLengths, VOICE_SAMPLE, isRounds, roundsMinutes, maxRounds, cycleSec, pickDaily } from './engine.js';
+import { buildTimeline, totalMinutes, suggestBlocks, fitBlocks, clamp, setSpeechLengths, VOICE_SAMPLE, isRounds, roundsMinutes, maxRounds, cycleSec, pickDaily, canRounds } from './engine.js';
 import * as A from './audio.js';
 
 // ===========================================================================
@@ -323,7 +323,7 @@ function blockRow(b, i) {
   const v = VARIANT_BY_ID[b.v];
   const [lo, hi] = v.range;
   const byRounds = isRounds(b);
-  const unit = v.pattern
+  const unit = canRounds(v)
     ? `<div class="unit-seg" role="group" aria-label="Set ${esc(v.name)} by">
         <button data-action="unit" data-u="min" data-i="${i}" aria-pressed="${!byRounds}">Minutes</button>
         <button data-action="unit" data-u="rounds" data-i="${i}" aria-pressed="${byRounds}">Rounds</button>
@@ -340,7 +340,9 @@ function blockRow(b, i) {
           <output>${b.min} min</output>
           <button data-action="inc" data-i="${i}" ${b.min >= hi ? 'disabled' : ''} aria-label="One minute more">+</button>
         </div>`;
-  const sub = byRounds ? `${CATEGORIES[v.cat].name}, about ${fmtMin(b.min)}` : v.surprise ? 'A different one each day' : CATEGORIES[v.cat].name;
+  const sub = v.surprise
+    ? (byRounds ? `A different one each day, about ${fmtMin(b.min)} today` : 'A different one each day')
+    : byRounds ? `${CATEGORIES[v.cat].name}, about ${fmtMin(b.min)}` : CATEGORIES[v.cat].name;
   return `
     <div class="block-row">
       <span class="dot ${v.cat}"></span>
@@ -799,7 +801,7 @@ function prestart(routine) {
 // Player
 // ===========================================================================
 // keep in step with VERSION in sw.js
-const APP_VERSION = 8;
+const APP_VERSION = 9;
 const P = { on: false };
 let updateReady = false;
 const playerEl = $('#player');
@@ -1109,7 +1111,7 @@ document.addEventListener('click', (e) => {
       const [lo, hi] = v.range;
       if (isRounds(b)) {
         b.rounds = clamp(b.rounds + (a === 'inc' ? 1 : -1), 1, maxRounds(v));
-        b.min = roundsMinutes(v, b.rounds, settings.rate);
+        b.min = roundsMinutes(pickDaily(b, i), b.rounds, settings.rate); // Surprise: today's pick
       } else b.min = clamp(b.min + (a === 'inc' ? 1 : -1), lo, hi);
       renderBuild();
       break;
@@ -1120,8 +1122,9 @@ document.addEventListener('click', (e) => {
       const v = VARIANT_BY_ID[b.v];
       const [lo, hi] = v.range;
       if (el.dataset.u === 'rounds' && !isRounds(b)) {
-        b.rounds = clamp(Math.round((b.min * 60 - 25) / cycleSec(v)), 1, maxRounds(v));
-        b.min = roundsMinutes(v, b.rounds, settings.rate);
+        const today = pickDaily(b, i); // Surprise: today's pick sets the round length
+        b.rounds = clamp(Math.round((b.min * 60 - 25) / cycleSec(today.pattern ? today : VARIANT_BY_ID.box)), 1, maxRounds(v));
+        b.min = roundsMinutes(pickDaily(b, i), b.rounds, settings.rate);
       } else if (el.dataset.u === 'min' && isRounds(b)) {
         delete b.rounds;
         b.min = clamp(Math.max(1, Math.round(b.min)), lo, hi);
