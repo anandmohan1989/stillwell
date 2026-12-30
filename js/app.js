@@ -13,8 +13,8 @@ const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 
 const DEFAULT_SETTINGS = {
   voiceURI: null, rate: 0.85, voiceVol: 1, bellVol: 0.8, ambVol: 0.4, natureVol: 0.6,
-  breathCues: 'count-then-ping', intervalMin: 0, music: 'pads', nature: 'none', keepAwake: true,
-  reminderTime: '07:00', reminderMin: 15, voiceV: 2, flowV: 4,
+  breathCues: 'count-then-ping', intervalMin: 0, music: 'pads', nature: 'birds', keepAwake: true,
+  reminderTime: '07:00', reminderMin: 15, voiceV: 2, flowV: 5,
 };
 let settings = { ...DEFAULT_SETTINGS, ...load(KEYS.settings, {}) };
 // v2 adds recorded natural voices: move everyone onto them once.
@@ -27,6 +27,8 @@ if (!(settings.flowV >= 3)) {
 }
 // v4: count the first round, then a soft ping at each change
 if (settings.flowV < 4) settings = { ...settings, breathCues: 'count-then-ping', flowV: 4 };
+// v5: forest birds as the nature sound for everyone (can be turned off in Settings)
+if (settings.flowV < 5) settings = { ...settings, nature: 'birds', flowV: 5 };
 save(KEYS.settings, settings);
 const bgOf = (o) => ({ music: o.music, nature: o.nature });
 let routines = load(KEYS.routines, []);
@@ -736,7 +738,7 @@ function prestart(routine) {
 // Player
 // ===========================================================================
 // keep in step with VERSION in sw.js
-const APP_VERSION = 6;
+const APP_VERSION = 7;
 const P = { on: false };
 let updateReady = false;
 const playerEl = $('#player');
