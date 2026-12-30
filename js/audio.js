@@ -16,7 +16,7 @@ export function unlockAudio() {
     master.gain.value = 1;
     master.connect(ctx.destination);
     bellBus = gain(audioSettings.bellVol, master);
-    toneBus = gain(audioSettings.bellVol * 0.6, master);
+    toneBus = gain(audioSettings.bellVol * 0.9, master);
     duckBus = gain(1, master); // background dips a little while the voice speaks
     ambBus = gain(0, duckBus);
     voiceBus = gain(audioSettings.voiceVol, master);
@@ -33,7 +33,7 @@ export function unlockAudio() {
 export function applyVolumes() {
   if (!ctx) return;
   bellBus.gain.value = audioSettings.bellVol;
-  toneBus.gain.value = audioSettings.bellVol * 0.6;
+  toneBus.gain.value = audioSettings.bellVol * 0.9;
   voiceBus.gain.value = audioSettings.voiceVol;
   if (layers.music || layers.nature) ambBus.gain.setTargetAtTime(audioSettings.ambVol * bgDuck, ctx.currentTime, 0.3);
   if (layers.nature) layers.nature.gain.gain.setTargetAtTime(audioSettings.natureVol, ctx.currentTime, 0.3);
@@ -82,22 +82,26 @@ function strike(f, t0, level) {
   });
 }
 
-// Soft breath-phase tone: higher for in, lower for out.
+// Breath-phase ping: a short, clear chime at each change, higher for in,
+// lower for out. Pitched high enough (520-880 Hz, with an overtone) that a
+// phone speaker plays it clearly over the music.
 export function breathTone(p) {
   if (!ctx) return;
-  const f = { in: 392, in2: 440, out: 294, hold: 349, 'hold-empty': 262 }[p];
+  const f = { in: 784, in2: 880, out: 587, hold: 659, 'hold-empty': 523 }[p];
   if (!f) return;
   const t0 = ctx.currentTime;
-  const o = ctx.createOscillator();
-  o.type = 'sine';
-  o.frequency.value = f;
-  const g = ctx.createGain();
-  g.gain.setValueAtTime(0.0001, t0);
-  g.gain.exponentialRampToValueAtTime(0.16, t0 + 0.12);
-  g.gain.exponentialRampToValueAtTime(0.0001, t0 + 2.2);
-  o.connect(g).connect(toneBus);
-  o.start(t0);
-  o.stop(t0 + 2.3);
+  [[1, 0.55, 1.6], [2.76, 0.12, 0.6]].forEach(([ratio, amp, decay]) => {
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.value = f * ratio;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(amp, t0 + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + decay);
+    o.connect(g).connect(toneBus);
+    o.start(t0);
+    o.stop(t0 + decay + 0.05);
+  });
 }
 
 // ---------------------------------------------------------------------------

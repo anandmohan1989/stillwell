@@ -24,7 +24,7 @@ const CHECKS = [
 export const COUNT_WORDS = ['two', 'three', 'four', 'five', 'six', 'seven', 'eight'];
 const BREATH_SHORT_OUTRO = 'Now breathe naturally.';
 const PING_CAPTION = 'Keep going with the soft pings, following the circle.';
-const COUNTED_ROUNDS = 2; // for 'count-then-ping'
+const COUNTED_ROUNDS = 1; // for 'count-then-ping': count the first round only
 export const VOICE_SAMPLE = 'Take a slow breath in. And let it go.';
 
 // When a recorded voice is in use, the real length of each clip is known;

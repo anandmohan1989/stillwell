@@ -25,7 +25,7 @@ if (!(settings.flowV >= 3)) {
   settings = { ...settings, music: 'pads', nature, flowV: 3 };
   delete settings.ambience;
 }
-// v4: count the first two rounds, then a soft ping at each change
+// v4: count the first round, then a soft ping at each change
 if (settings.flowV < 4) settings = { ...settings, breathCues: 'count-then-ping', flowV: 4 };
 save(KEYS.settings, settings);
 const bgOf = (o) => ({ music: o.music, nature: o.nature });
@@ -510,7 +510,7 @@ function renderSettings() {
       <div class="setting">
         <span class="lbl">Breathing cues</span>
         ${segBtns('breathCues', [['count-then-ping', 'Count, then pings'], ['count', 'Count every breath'], ['ping', 'Pings only']])}
-        <p>"Count, then pings" counts the first two rounds aloud ("Breathe in, two, three, four"), then plays one soft ping at each change: in, hold, out, hold.</p>
+        <p>"Count, then pings" counts the first round aloud ("Breathe in, two, three, four"), then plays one soft ping at each change: in, hold, out, hold.</p>
       </div>
       <div class="setting">
         <label class="lbl" for="s-iv">Interval bell</label>
