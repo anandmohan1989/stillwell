@@ -23,7 +23,7 @@ const CHECKS = [
 ];
 export const COUNT_WORDS = ['two', 'three', 'four', 'five', 'six', 'seven', 'eight'];
 const BREATH_SHORT_OUTRO = 'Now breathe naturally.';
-const PING_CAPTION = 'Keep going with the soft pings, following the circle.';
+const PING_CAPTION = 'Keep going with the pings, following the circle.';
 const COUNTED_ROUNDS = 1; // for 'count-then-ping': count the first round only
 export const VOICE_SAMPLE = 'Take a slow breath in. And let it go.';
 
@@ -148,7 +148,7 @@ function breathingEvents(v, avail, { rate, mode, short }) {
   const emit = (ph, idx) => {
     const voiced = cycle < counted;
     if (idx === 0 && cycle === counted && cycle > 0) ev.push({ at: at + 0.1, type: 'caption', text: PING_CAPTION });
-    const toneIt = !voiced && ph.p !== 'rest';
+    const toneIt = true; // a ping at every change, in every round
     ev.push({ at, type: 'phase', p: ph.p, s: ph.s, label: ph.label || phaseLabel(ph.p), tone: toneIt, cycle, n: ph.n || 0 });
     if (voiced && ph.say) {
       ev.push({ at: at + 0.02, type: 'speak', text: ph.say, cue: true });

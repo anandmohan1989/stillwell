@@ -482,7 +482,7 @@ function renderSettings() {
     <h2>Sound</h2>
     <div class="group">
       <div class="setting">
-        <div class="spread"><label class="lbl" for="s-bv">Bell volume</label><button class="btn ghost sm" data-action="test-bell">Ring</button></div>
+        <div class="spread"><label class="lbl" for="s-bv">Bell and ping volume</label><button class="btn ghost sm" data-action="test-bell">Ring</button></div>
         <input id="s-bv" type="range" min="0" max="1" step="0.05" value="${settings.bellVol}" data-k="bellVol">
       </div>
       <div class="setting">
@@ -510,7 +510,8 @@ function renderSettings() {
       <div class="setting">
         <span class="lbl">Breathing cues</span>
         ${segBtns('breathCues', [['count-then-ping', 'Count, then pings'], ['count', 'Count every breath'], ['ping', 'Pings only']])}
-        <p>"Count, then pings" counts the first round aloud ("Breathe in, two, three, four"), then plays one soft ping at each change: in, hold, out, hold.</p>
+        <p>A ping marks every change: in, hold, out, hold. "Count, then pings" also counts the first round aloud ("Breathe in, two, three, four"). The bell volume sets how loud the pings are.</p>
+        <div><button class="btn quiet sm" data-action="test-ping">Play a ping</button></div>
       </div>
       <div class="setting">
         <label class="lbl" for="s-iv">Interval bell</label>
@@ -550,6 +551,7 @@ function renderSettings() {
       </div>
     </div>
     <p class="muted small" style="margin-top:28px">Guidance is general wellbeing practice, not medical advice. If a breathing exercise makes you dizzy, return to normal breathing.</p>
+    <p class="muted small">App version ${APP_VERSION}</p>
   `;
 
   showOffline();
@@ -733,7 +735,10 @@ function prestart(routine) {
 // ===========================================================================
 // Player
 // ===========================================================================
+// keep in step with VERSION in sw.js
+const APP_VERSION = 6;
 const P = { on: false };
+let updateReady = false;
 const playerEl = $('#player');
 
 function startSession(routine, { bg = bgOf(settings) } = {}) {
@@ -784,6 +789,10 @@ function tick() {
     fire(ev[P.idx], e - ev[P.idx].at);
     P.idx++;
   }
+  // pings are put on the audio clock a moment ahead, so slow timers never drop one
+  for (let i = P.idx; i < ev.length && ev[i].at < e + 0.4; i++) {
+    if (ev[i].type === 'phase' && ev[i].tone && !ev[i].pinged) { ev[i].pinged = true; A.breathTone(ev[i].p, ev[i].at - e); }
+  }
   // load the next few recorded lines a little before they are due
   for (let i = P.idx; i < ev.length && ev[i].at < e + 12; i++) if (ev[i].type === 'speak') A.prepareSpeech(ev[i].text);
   // UI
@@ -818,7 +827,7 @@ function fire(ev, late) {
       break;
     case 'phase':
       setPhase(ev, late);
-      if (ev.tone && late < 1) A.breathTone(ev.p);
+      if (ev.tone && !ev.pinged && late < 2) { ev.pinged = true; A.breathTone(ev.p); }
       break;
     case 'caption':
       setCaption(ev.text);
@@ -983,6 +992,7 @@ function closePlayer() {
   playerEl.hidden = true;
   playerEl.innerHTML = '';
   document.body.style.overflow = '';
+  if (updateReady) { location.reload(); return; } // a new version arrived during the session
   render();
 }
 
@@ -1086,6 +1096,7 @@ document.addEventListener('click', (e) => {
       window.__ambTest = setTimeout(() => { window.__ambTest = null; if (!P.on) A.stopAmbience(3); }, 20000);
       break;
     case 'test-bell': A.unlockAudio(); syncAudioSettings(); A.bell('transition'); break;
+    case 'test-ping': A.unlockAudio(); syncAudioSettings(); A.breathTone('in'); A.breathTone('hold', 1.2); A.breathTone('out', 2.4); break;
     case 'ics': download('stillwell-daily-reminder.ics', makeICS(), 'text/calendar'); toast('Open the downloaded file to add the reminder'); break;
     case 'backup': exportBackup(); break;
     case 'erase':
@@ -1113,8 +1124,17 @@ if (window.speechSynthesis) {
 }
 
 // Offline support
+// A new version takes over as soon as it has downloaded. The page then
+// reloads to use it, but never in the middle of a session: in that case it
+// waits until the player is closed (updateReady, declared with P).
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  const hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) return; // first install: this page is already current
+    if (P.on || !playerEl.hidden) updateReady = true;
+    else location.reload();
+  });
 }
 // ask the browser not to clear our data under storage pressure
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});

@@ -83,14 +83,16 @@ function strike(f, t0, level) {
 }
 
 // Breath-phase ping: a short, clear chime at each change, higher for in,
-// lower for out. Pitched high enough (520-880 Hz, with an overtone) that a
-// phone speaker plays it clearly over the music.
-export function breathTone(p) {
+// lower for out. Pitched high enough (490-880 Hz, with an overtone) that a
+// phone speaker plays it clearly over the music. `delay` schedules it on the
+// audio clock, so it lands on time even when the page's timers are slow.
+export function breathTone(p, delay = 0) {
   if (!ctx) return;
-  const f = { in: 784, in2: 880, out: 587, hold: 659, 'hold-empty': 523 }[p];
+  const f = { in: 784, in2: 880, out: 587, hold: 659, 'hold-empty': 523, rest: 494 }[p];
   if (!f) return;
-  const t0 = ctx.currentTime;
-  [[1, 0.55, 1.6], [2.76, 0.12, 0.6]].forEach(([ratio, amp, decay]) => {
+  if (ctx.state === 'suspended') ctx.resume();
+  const t0 = ctx.currentTime + Math.max(0, delay) + 0.01;
+  [[1, 0.6, 2.0], [2.76, 0.14, 0.7]].forEach(([ratio, amp, decay]) => {
     const o = ctx.createOscillator();
     o.type = 'sine';
     o.frequency.value = f * ratio;

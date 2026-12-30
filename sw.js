@@ -2,7 +2,7 @@
 // then served from the device. Bump VERSION when app files change.
 // Voice recordings live in their own cache, kept across app updates; the
 // app fills it in the background (see cacheVoices in js/app.js).
-const VERSION = 'stillwell-v5';
+const VERSION = 'stillwell-v6';
 const VOICE_CACHE = 'stillwell-voice';
 const FILES = [
   './',
@@ -21,7 +21,7 @@ const FILES = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
