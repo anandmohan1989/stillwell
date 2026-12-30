@@ -1,5 +1,5 @@
-import { CATEGORIES, CATEGORY_ORDER, VARIANTS, VARIANT_BY_ID, PRESETS, QUICK } from './content.js';
-import { buildTimeline, totalMinutes, suggestBlocks, fitBlocks, clamp, setSpeechLengths, VOICE_SAMPLE } from './engine.js';
+import { CATEGORIES, CATEGORY_ORDER, VARIANTS, VARIANT_BY_ID, PRESETS, QUICK, SURPRISE } from './content.js';
+import { buildTimeline, totalMinutes, suggestBlocks, fitBlocks, clamp, setSpeechLengths, VOICE_SAMPLE, isRounds, roundsMinutes, maxRounds, cycleSec, pickDaily } from './engine.js';
 import * as A from './audio.js';
 
 // ===========================================================================
@@ -213,12 +213,40 @@ function routineRow(r, { manage = false } = {}) {
 // ===========================================================================
 let draft = null;
 let buildCat = 'breath';
-function newDraft() { return { id: null, name: '', target: 15, blocks: [] }; }
+function newDraft() { return { id: null, name: '', target: 15, blocks: [], sound: {} }; }
+
+// ---------------------------------------------------------------------------
+// Sound for one session: its own voice, music and nature sound, or 'default'
+// to follow Settings. Saved with the session; the start screen can change
+// them for a single run.
+// ---------------------------------------------------------------------------
+const SAME = 'default';
+function soundOf(routine) {
+  const s = (routine && routine.sound) || {};
+  const pick = (k, fallback) => (s[k] && s[k] !== SAME ? s[k] : fallback);
+  return { voice: pick('voice', settings.voiceURI), music: pick('music', settings.music), nature: pick('nature', settings.nature) };
+}
+function soundOptions(kind) {
+  if (kind === 'voice') return A.naturalVoices().map((v) => [`natural:${v.id}`, v.label]);
+  return A.backgroundOptions(kind);
+}
+function settingsLabel(kind) {
+  if (kind === 'voice') { const n = A.naturalVoice(); return n ? n.label : 'device voice'; }
+  const o = A.backgroundOptions(kind).find(([v]) => v === settings[kind]);
+  return o ? o[1] : 'None';
+}
+// withSame: first option follows Settings (used in Build)
+function soundSelect(kind, current, withSame) {
+  const opts = soundOptions(kind);
+  if (withSame) opts.unshift([SAME, `Same as Settings (${settingsLabel(kind)})`]);
+  const sel = opts.some(([v]) => v === current) ? current : opts[0] && opts[0][0];
+  return opts.map(([v, l]) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(l)}</option>`).join('');
+}
 
 function renderBuild(arg) {
   if (arg && (!draft || draft.id !== arg)) {
     const r = routines.find((x) => x.id === arg);
-    if (r) draft = { id: r.id, name: r.name, target: r.target || totalMinutes(r.blocks), blocks: r.blocks.map((b) => ({ ...b })) };
+    if (r) draft = { id: r.id, name: r.name, target: r.target || totalMinutes(r.blocks), blocks: r.blocks.map((b) => ({ ...b })), sound: { ...(r.sound || {}) } };
   }
   if (!draft) draft = newDraft();
   const total = totalMinutes(draft.blocks);
@@ -255,12 +283,22 @@ function renderBuild(arg) {
       ${draft.blocks.length ? `<div class="blocks">${draft.blocks.map(blockRow).join('')}</div>` : ''}
     </section>
 
+    <h2>Sound for this session</h2>
+    <div class="sound-pick">
+      <div class="field"><label class="lbl" for="d-voice">Voice</label><select id="d-voice" class="input" data-snd="voice">${soundSelect('voice', (draft.sound || {}).voice, true)}</select></div>
+      <div class="two-col">
+        <div class="field"><label class="lbl" for="d-music">Music</label><select id="d-music" class="input" data-snd="music">${soundSelect('music', (draft.sound || {}).music, true)}</select></div>
+        <div class="field"><label class="lbl" for="d-nature">Nature sounds</label><select id="d-nature" class="input" data-snd="nature">${soundSelect('nature', (draft.sound || {}).nature, true)}</select></div>
+      </div>
+      <p class="muted small">Saved with this session. You can still change them on the start screen for one run.</p>
+    </div>
+
     <h2>Add a practice</h2>
     <div class="cat-tabs" role="tablist" aria-label="Practice type">
       ${CATEGORY_ORDER.map((c) => `<button class="chip" role="tab" data-action="cat" data-c="${c}" aria-pressed="${buildCat === c}" aria-selected="${buildCat === c}"><span class="dot ${c}"></span>${CATEGORIES[c].name}</button>`).join('')}
     </div>
     <div class="variants">
-      ${VARIANTS.filter((v) => v.cat === buildCat).map(variantRow).join('')}
+      ${[SURPRISE[buildCat], ...VARIANTS.filter((v) => v.cat === buildCat)].map(variantRow).join('')}
     </div>
 
     <div class="bar-bottom">
@@ -269,25 +307,47 @@ function renderBuild(arg) {
     </div>
   `;
   $('#d-name').addEventListener('input', (e) => (draft.name = e.target.value));
+  view.querySelectorAll('select[data-snd]').forEach((el) => el.addEventListener('change', () => {
+    draft.sound = { ...(draft.sound || {}), [el.dataset.snd]: el.value };
+  }));
   $('#d-target').addEventListener('change', (e) => {
     const n = clamp(parseInt(e.target.value, 10) || 0, 1, 120);
     if (n) { draft.target = n; renderBuild(); }
   });
 }
 
+// how a practice is shown in lists: "2 min", or "10 rounds" for breathing by rounds
+const blockLen = (b) => (isRounds(b) ? plural(b.rounds, 'round') : fmtMin(b.min));
+
 function blockRow(b, i) {
   const v = VARIANT_BY_ID[b.v];
   const [lo, hi] = v.range;
-  return `
-    <div class="block-row">
-      <span class="dot ${v.cat}"></span>
-      <div><div class="name">${esc(v.name)}</div><div class="cat">${CATEGORIES[v.cat].name}</div></div>
-      <div class="tools">
-        <div class="stepper" role="group" aria-label="Length of ${esc(v.name)}">
+  const byRounds = isRounds(b);
+  const unit = v.pattern
+    ? `<div class="unit-seg" role="group" aria-label="Set ${esc(v.name)} by">
+        <button data-action="unit" data-u="min" data-i="${i}" aria-pressed="${!byRounds}">Minutes</button>
+        <button data-action="unit" data-u="rounds" data-i="${i}" aria-pressed="${byRounds}">Rounds</button>
+      </div>`
+    : '';
+  const stepper = byRounds
+    ? `<div class="stepper" role="group" aria-label="Rounds of ${esc(v.name)}">
+          <button data-action="dec" data-i="${i}" ${b.rounds <= 1 ? 'disabled' : ''} aria-label="One round less">&minus;</button>
+          <output>${plural(b.rounds, 'round')}</output>
+          <button data-action="inc" data-i="${i}" ${b.rounds >= maxRounds(v) ? 'disabled' : ''} aria-label="One round more">+</button>
+        </div>`
+    : `<div class="stepper" role="group" aria-label="Length of ${esc(v.name)}">
           <button data-action="dec" data-i="${i}" ${b.min <= lo ? 'disabled' : ''} aria-label="One minute less">&minus;</button>
           <output>${b.min} min</output>
           <button data-action="inc" data-i="${i}" ${b.min >= hi ? 'disabled' : ''} aria-label="One minute more">+</button>
-        </div>
+        </div>`;
+  const sub = byRounds ? `${CATEGORIES[v.cat].name}, about ${fmtMin(b.min)}` : v.surprise ? 'A different one each day' : CATEGORIES[v.cat].name;
+  return `
+    <div class="block-row">
+      <span class="dot ${v.cat}"></span>
+      <div><div class="name">${esc(v.name)}</div><div class="cat">${sub}</div></div>
+      <div class="tools">
+        ${unit}
+        ${stepper}
         <button class="icon-btn" data-action="mvup" data-i="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Move up">${ICON.up}</button>
         <button class="icon-btn" data-action="mvdown" data-i="${i}" ${i === draft.blocks.length - 1 ? 'disabled' : ''} aria-label="Move down">${ICON.down}</button>
         <button class="icon-btn" data-action="rm" data-i="${i}" aria-label="Remove ${esc(v.name)}">${ICON.x}</button>
@@ -324,13 +384,13 @@ function addVariant(id) {
 
 function saveDraft() {
   if (!draft.blocks.length) return null;
-  const name = draft.name.trim() || `My ${totalMinutes(draft.blocks)}-minute session`;
+  const name = draft.name.trim() || `My ${Math.round(totalMinutes(draft.blocks))}-minute session`;
   const now = new Date().toISOString();
   if (draft.id) {
     const r = routines.find((x) => x.id === draft.id);
-    Object.assign(r, { name, blocks: draft.blocks, target: draft.target, updated: now });
+    Object.assign(r, { name, blocks: draft.blocks, target: draft.target, sound: { ...(draft.sound || {}) }, updated: now });
   } else {
-    const r = { id: uid('r'), name, blocks: draft.blocks, target: draft.target, created: now, updated: now };
+    const r = { id: uid('r'), name, blocks: draft.blocks, target: draft.target, sound: { ...(draft.sound || {}) }, created: now, updated: now };
     routines.unshift(r);
     draft.id = r.id;
   }
@@ -431,7 +491,7 @@ function exportCSV() {
     rows.push([
       dayKey(d), d.toTimeString().slice(0, 5), e.name, (e.plannedSec / 60).toFixed(1), (e.actualSec / 60).toFixed(1),
       e.completed ? 'yes' : 'no', MOODS.find((m) => m.v === e.mood)?.label || '',
-      e.blocks.map((b) => `${VARIANT_BY_ID[b.v]?.name} (${b.min}m)`).join('; '), e.note || '',
+      e.blocks.map((b) => `${VARIANT_BY_ID[b.v]?.name} (${isRounds(b) ? `${b.rounds} rounds` : `${b.min}m`})`).join('; '), e.note || '',
     ]);
   });
   const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
@@ -710,7 +770,7 @@ function backgroundSelect(kind, current) {
 }
 
 function prestart(routine) {
-  const bg = bgOf(settings);
+  const snd = soundOf(routine);
   const total = totalMinutes(routine.blocks);
   const draw = (s) => {
     s.innerHTML = `
@@ -718,18 +778,19 @@ function prestart(routine) {
       <p class="muted">${fmtMin(total)}, ${plural(routine.blocks.length, 'practice')}</p>
       <div style="margin-top:14px">${stripHTML(routine.blocks, { cls: 'tall' })}</div>
       <div class="stack">
-        ${routine.blocks.map((b) => { const v = VARIANT_BY_ID[b.v]; return `<div class="row"><span class="dot ${v.cat}"></span><span style="flex:1">${esc(v.name)}</span><span class="muted small">${fmtMin(b.min)}</span></div>`; }).join('')}
+        ${routine.blocks.map((b, i) => { const v = VARIANT_BY_ID[b.v]; const name = v.surprise ? `${v.name}: today, ${pickDaily(b, i).name}` : v.name; return `<div class="row"><span class="dot ${v.cat}"></span><span style="flex:1">${esc(name)}</span><span class="muted small">${blockLen(b)}</span></div>`; }).join('')}
       </div>
       <div class="stack" style="margin-top:22px">
+        ${A.naturalVoices().length ? `<div class="field"><label class="lbl" for="ps-voice">Voice</label><select id="ps-voice" class="input" data-bg="voice">${soundSelect('voice', snd.voice)}</select></div>` : ''}
         <div class="two-col">
-          <div class="field"><label class="lbl" for="ps-music">Music</label><select id="ps-music" class="input" data-bg="music">${backgroundSelect('music', bg.music)}</select></div>
-          <div class="field"><label class="lbl" for="ps-nature">Nature sounds</label><select id="ps-nature" class="input" data-bg="nature">${backgroundSelect('nature', bg.nature)}</select></div>
+          <div class="field"><label class="lbl" for="ps-music">Music</label><select id="ps-music" class="input" data-bg="music">${soundSelect('music', snd.music)}</select></div>
+          <div class="field"><label class="lbl" for="ps-nature">Nature sounds</label><select id="ps-nature" class="input" data-bg="nature">${soundSelect('nature', snd.nature)}</select></div>
         </div>
       </div>
       <p class="muted small" style="margin-top:14px">Find a comfortable seat. Headphones help. Keep the screen on and the app open.</p>
       <div class="bar"><button class="btn quiet" data-action="close-sheet">Not now</button><button class="btn" id="begin">Begin</button></div>`;
-    s.querySelectorAll('select[data-bg]').forEach((el) => el.addEventListener('change', () => { bg[el.dataset.bg] = el.value; }));
-    $('#begin', s).addEventListener('click', () => { closeSheet(); startSession(routine, { bg }); });
+    s.querySelectorAll('select[data-bg]').forEach((el) => el.addEventListener('change', () => { snd[el.dataset.bg] = el.value; }));
+    $('#begin', s).addEventListener('click', () => { closeSheet(); startSession(routine, { bg: { music: snd.music, nature: snd.nature }, voice: snd.voice }); });
   };
   openSheet('', draw);
 }
@@ -738,14 +799,16 @@ function prestart(routine) {
 // Player
 // ===========================================================================
 // keep in step with VERSION in sw.js
-const APP_VERSION = 7;
+const APP_VERSION = 8;
 const P = { on: false };
 let updateReady = false;
 const playerEl = $('#player');
 
-function startSession(routine, { bg = bgOf(settings) } = {}) {
+function startSession(routine, { bg = bgOf(settings), voice = null } = {}) {
   A.unlockAudio();
   syncAudioSettings();
+  // this session's own voice (Settings are restored when it ends)
+  if (voice) A.audioSettings.voiceURI = voice;
   setSpeechLengths(A.recordedLength);
   const tl = buildTimeline(routine.blocks, { rate: settings.rate, breathCues: settings.breathCues, intervalMin: settings.intervalMin });
   Object.assign(P, {
@@ -940,6 +1003,7 @@ function finish(completed) {
   const actual = Math.min(elapsedNow(), P.tl.total);
   P.on = false;
   clearInterval(P.timer);
+  syncAudioSettings(); // back to the voice chosen in Settings
   if (!completed) { A.stopSpeech(); A.bell('transition'); }
   A.stopAmbience(completed ? 6 : 2);
   wake(false);
@@ -951,7 +1015,8 @@ function finish(completed) {
   }
   const entry = {
     id: uid('l'), start: P.startedAt, end: new Date().toISOString(), name: P.routine.name,
-    routineId: P.routine.id || null, blocks: P.routine.blocks.map((b) => ({ v: b.v, min: b.min })),
+    routineId: P.routine.id || null, // what was actually played: a surprise block is logged as the practice it became
+    blocks: P.tl.blocks.map((b) => (b.rounds ? { v: b.v, min: Math.round(b.min * 10) / 10, rounds: b.rounds } : { v: b.v, min: b.min })),
     plannedSec: P.tl.total, actualSec: Math.round(actual), completed,
   };
   log.push(entry);
@@ -1040,8 +1105,27 @@ document.addEventListener('click', (e) => {
     case 'add': addVariant(el.dataset.v); break;
     case 'inc': case 'dec': {
       const b = draft.blocks[i];
-      const [lo, hi] = VARIANT_BY_ID[b.v].range;
-      b.min = clamp(b.min + (a === 'inc' ? 1 : -1), lo, hi);
+      const v = VARIANT_BY_ID[b.v];
+      const [lo, hi] = v.range;
+      if (isRounds(b)) {
+        b.rounds = clamp(b.rounds + (a === 'inc' ? 1 : -1), 1, maxRounds(v));
+        b.min = roundsMinutes(v, b.rounds, settings.rate);
+      } else b.min = clamp(b.min + (a === 'inc' ? 1 : -1), lo, hi);
+      renderBuild();
+      break;
+    }
+    case 'unit': {
+      // breathing can be set by minutes or by rounds
+      const b = draft.blocks[i];
+      const v = VARIANT_BY_ID[b.v];
+      const [lo, hi] = v.range;
+      if (el.dataset.u === 'rounds' && !isRounds(b)) {
+        b.rounds = clamp(Math.round((b.min * 60 - 25) / cycleSec(v)), 1, maxRounds(v));
+        b.min = roundsMinutes(v, b.rounds, settings.rate);
+      } else if (el.dataset.u === 'min' && isRounds(b)) {
+        delete b.rounds;
+        b.min = clamp(Math.max(1, Math.round(b.min)), lo, hi);
+      }
       renderBuild();
       break;
     }
@@ -1054,7 +1138,7 @@ document.addEventListener('click', (e) => {
     case 'rm': draft.blocks.splice(i, 1); renderBuild(); break;
     case 'suggest': draft.blocks = suggestBlocks(draft.target); renderBuild(); break;
     case 'fit': draft.blocks = fitBlocks(draft.blocks, draft.target); renderBuild(); break;
-    case 'clear': draft = { ...newDraft(), target: draft.target }; renderBuild(); break;
+    case 'clear': draft = { ...newDraft(), target: draft.target, sound: draft.sound }; renderBuild(); break;
     case 'save-draft': { const r = saveDraft(); if (r) { toast(`Saved "${r.name}"`); location.hash = '#/sessions'; draft = null; } break; }
     case 'start-draft': {
       const r = saveDraft();
@@ -1065,7 +1149,7 @@ document.addEventListener('click', (e) => {
     case 'edit': draft = null; location.hash = `#/build/${id}`; break;
     case 'dup': {
       const r = findRoutine(id);
-      draft = { id: null, name: `${r.name} (copy)`, target: totalMinutes(r.blocks), blocks: r.blocks.map((b) => ({ ...b })) };
+      draft = { id: null, name: `${r.name} (copy)`, target: totalMinutes(r.blocks), blocks: r.blocks.map((b) => ({ ...b })), sound: { ...(r.sound || {}) } };
       location.hash = '#/build';
       break;
     }
@@ -1144,7 +1228,11 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
 render();
 // natural voices: read the list of recordings, then save them all for offline use
 Promise.all([A.loadVoices(), A.loadBackgrounds()]).then(() => {
-  if (currentRoute().name === 'settings' && !$('#sheet-root').innerHTML) renderSettings();
+  // screens drawn before the lists arrived get their voice and sound choices now
+  if (!$('#sheet-root').innerHTML) {
+    if (currentRoute().name === 'settings') renderSettings();
+    if (currentRoute().name === 'build') renderBuild();
+  }
   setTimeout(cacheVoices, 1500);
 });
 window.addEventListener('online', () => cacheVoices());

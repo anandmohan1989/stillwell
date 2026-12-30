@@ -6,7 +6,7 @@
 // - breathing is counted aloud ("Breathe in, two, three, four"), one cue
 //   per change, no extra tones while the voice is counting;
 // - one closing for the whole session, with room to come back slowly.
-import { VARIANT_BY_ID, REMINDERS } from './content.js';
+import { VARIANT_BY_ID, REMINDERS, surprisePool } from './content.js';
 
 const CLOSING_SHORT = 'Gently, come back.';
 const CLOSING_MID = 'Take this calm with you. When you are ready, gently open your eyes.';
@@ -75,26 +75,23 @@ export function buildTimeline(blocks, opts = {}) {
   let t = 0;
 
   valid.forEach((b, i) => {
-    const variant = VARIANT_BY_ID[b.v];
-    const dur = Math.round(b.min * 60);
+    const variant = pickDaily(b, i, opts.date);
     const start = t;
-    outBlocks.push({ start, end: start + dur, v: variant.id, cat: variant.cat, name: variant.name, min: b.min });
+    const check = i === 0 ? null : CHECKS[(i - 1) % CHECKS.length];
+    const lead = i === 0 ? (short ? 3 : 4) : 1 + estSpeech(check, rate) + 2.5;
+    const reserveEnd = i === valid.length - 1 ? closing.sec : 1.5;
+    const rounds = isRounds(b) ? b.rounds : 0;
+    const ctx = { rate, mode, first: i === 0, short: b.min <= 1, rounds };
+    // a breathing block set by rounds lasts exactly as long as its rounds need
+    const dur = rounds ? Math.ceil(lead + breathingSec(variant, rounds, ctx) + reserveEnd) : Math.round(b.min * 60);
+    outBlocks.push({ start, end: start + dur, v: variant.id, cat: variant.cat, name: variant.name, min: dur / 60, rounds, surprise: !!VARIANT_BY_ID[b.v].surprise });
     const bi = outBlocks.length - 1;
     events.push({ at: start, type: 'block', index: bi });
 
-    let lead;
-    if (i === 0) {
-      events.push({ at: start, type: 'bell', kind: 'start' });
-      lead = short ? 3 : 4;
-    } else {
-      // one short comfort check instead of re-settling
-      const check = CHECKS[(i - 1) % CHECKS.length];
-      events.push({ at: start + 1, type: 'speak', text: check, block: bi });
-      lead = 1 + estSpeech(check, rate) + 2.5;
-    }
-    const reserveEnd = i === valid.length - 1 ? closing.sec : 1.5;
+    if (i === 0) events.push({ at: start, type: 'bell', kind: 'start' });
+    // one short comfort check instead of re-settling
+    else events.push({ at: start + 1, type: 'speak', text: check, block: bi });
     const avail = Math.max(10, dur - lead - reserveEnd);
-    const ctx = { rate, mode, first: i === 0, short: b.min <= 1 };
     const local =
       variant.cat === 'breath' && variant.pattern ? breathingEvents(variant, avail, ctx) : scriptedEvents(variant, avail, b.min, ctx);
     local.forEach((e) => events.push({ ...e, at: start + lead + e.at, block: bi }));
@@ -133,7 +130,35 @@ function order(e) {
 // Exactly one sound per phase change: the spoken phase word (plus counts)
 // in the first rounds, then a single soft ping at every change.
 // ---------------------------------------------------------------------------
-function breathingEvents(v, avail, { rate, mode, short }) {
+// A "Surprise" block becomes a real practice of its type: the same one all
+// day, a different one the next day. Practices that suit the block's length
+// are preferred.
+export function pickDaily(b, i = 0, date = new Date()) {
+  const v = VARIANT_BY_ID[b.v];
+  if (!v || !v.surprise) return v;
+  const pool = surprisePool(v.cat);
+  const fits = pool.filter((p) => p.range[0] <= b.min && b.min <= p.range[1]);
+  const list = fits.length ? fits : pool;
+  const day = `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
+  return list[parseInt(lineId(`${day}:${v.cat}:${i}`), 16) % list.length];
+}
+
+// Breathing set by rounds rather than minutes.
+export const isRounds = (b) => b.rounds > 0 && !!VARIANT_BY_ID[b.v]?.pattern;
+export const cycleSec = (v) => v.pattern.reduce((s, p) => s + p.s, 0);
+// seconds a breathing practice needs for `rounds` rounds: intro, rounds, outro
+function breathingSec(v, rounds, { rate, short }) {
+  const outro = short ? BREATH_SHORT_OUTRO : v.outro;
+  return estSpeech(v.intro, rate) + 2 + rounds * cycleSec(v) + 0.8 + estSpeech(outro, rate) + 2;
+}
+// minutes a rounds block takes on its own, for planning in Build
+export function roundsMinutes(v, rounds, rate = 0.85) {
+  return Math.round(((5 + breathingSec(v, rounds, { rate, short: false }) + 1.5) / 60) * 10) / 10;
+}
+// the most rounds that keep a practice within its longest allowed length
+export const maxRounds = (v) => Math.max(1, Math.floor((v.range[1] * 60 - 25) / cycleSec(v)));
+
+function breathingEvents(v, avail, { rate, mode, short, rounds }) {
   const ev = [];
   const outro = short ? BREATH_SHORT_OUTRO : v.outro;
   const introLen = estSpeech(v.intro, rate) + 2;
@@ -163,16 +188,21 @@ function breathingEvents(v, avail, { rate, mode, short }) {
     }
     at += ph.s;
   };
-  while (at + cycleLen <= stopBy || cycle === 0) {
-    v.pattern.forEach(emit);
-    cycle++;
+  if (rounds) {
+    // exactly the rounds asked for
+    while (cycle < rounds) { v.pattern.forEach(emit); cycle++; }
+  } else {
+    while (at + cycleLen <= stopBy || cycle === 0) {
+      v.pattern.forEach(emit);
+      cycle++;
+    }
+    // Use the time left with a part round that ends on an out-breath,
+    // rather than a long gap before the outro.
+    let lastOut = -1;
+    let t = at;
+    v.pattern.forEach((ph, i) => { t += ph.s; if (t <= stopBy && ph.p === 'out') lastOut = i; });
+    if (lastOut >= 0) v.pattern.slice(0, lastOut + 1).forEach(emit);
   }
-  // Use the time left with a part round that ends on an out-breath,
-  // rather than a long gap before the outro.
-  let lastOut = -1;
-  let t = at;
-  v.pattern.forEach((ph, i) => { t += ph.s; if (t <= stopBy && ph.p === 'out') lastOut = i; });
-  if (lastOut >= 0) v.pattern.slice(0, lastOut + 1).forEach(emit);
   ev.push({ at, type: 'phase', p: 'free', s: 4, label: '' });
   ev.push({ at: at + 0.8, type: 'speak', text: outro });
   return ev;
@@ -282,12 +312,17 @@ export function fitBlocks(blocks, targetMin) {
   if (!blocks.length) return blocks;
   const cur = totalMinutes(blocks);
   if (cur === targetMin) return blocks;
+  // practices set by rounds keep their length; the others share what is left
+  const fixed = blocks.filter(isRounds).reduce((a, b) => a + b.min, 0);
+  const flexCur = cur - fixed;
+  const flexTarget = Math.max(0, targetMin - fixed);
   const out = blocks.map((b) => {
+    if (isRounds(b) || flexCur <= 0) return { ...b };
     const [lo, hi] = VARIANT_BY_ID[b.v].range;
-    return { ...b, min: clamp(Math.round((b.min * targetMin) / cur), lo, hi) };
+    return { ...b, min: clamp(Math.round((b.min * flexTarget) / flexCur), lo, hi) };
   });
   // nudge one minute at a time until we hit the target (or can't)
-  let diff = targetMin - totalMinutes(out);
+  let diff = Math.round(targetMin - totalMinutes(out));
   let guard = 200;
   while (diff !== 0 && guard--) {
     const step = Math.sign(diff);
@@ -295,6 +330,7 @@ export function fitBlocks(blocks, targetMin) {
       .map((b, i) => i)
       .sort((a, b) => (step > 0 ? out[a].min - out[b].min : out[b].min - out[a].min))
       .find((i) => {
+        if (isRounds(out[i])) return false;
         const [lo, hi] = VARIANT_BY_ID[out[i].v].range;
         const n = out[i].min + step;
         return n >= lo && n <= hi;

@@ -559,6 +559,25 @@ export const VARIANTS = [
 
 export const VARIANT_BY_ID = Object.fromEntries(VARIANTS.map((v) => [v.id, v]));
 
+// "Surprise me": a block that plays a different practice of its type each
+// day. These are not practices themselves; the engine swaps in a real one
+// (see pickDaily in engine.js). One-minute-only and silent practices are left out.
+const SURPRISE_NAMES = { breath: 'Surprise breathing', body: 'Surprise body scan', sound: 'Surprise sounds', mind: 'Surprise mindfulness', affirm: 'Surprise affirmations' };
+const SURPRISE_SKIP = new Set(['pause1', 'silent']);
+export const surprisePool = (cat) => VARIANTS.filter((v) => v.cat === cat && !SURPRISE_SKIP.has(v.id));
+export const SURPRISE = Object.fromEntries(CATEGORY_ORDER.map((cat) => {
+  const pool = surprisePool(cat);
+  const lo = Math.min(...pool.map((v) => v.range[0]));
+  const hi = Math.max(...pool.map((v) => v.range[1]));
+  const v = {
+    id: `any:${cat}`, cat, surprise: true, name: SURPRISE_NAMES[cat],
+    blurb: `A different ${CATEGORIES[cat].name.toLowerCase()} practice each day, chosen for you.`,
+    range: [lo, hi], def: Math.max(lo, Math.min(hi, cat === 'breath' ? 3 : 5)),
+  };
+  VARIANT_BY_ID[v.id] = v;
+  return [cat, v];
+}));
+
 // Ready-made sessions. Users can start, duplicate or edit them.
 export const PRESETS = [
   {

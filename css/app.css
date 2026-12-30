@@ -241,7 +241,10 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .stepper { display: inline-flex; align-items: center; border: 1.5px solid var(--line); border-radius: 999px; }
 .stepper button { width: 34px; height: 34px; border: 0; background: transparent; border-radius: 50%; font-size: 1.1rem; }
 .stepper button:disabled { opacity: .3; }
-.stepper output { min-width: 50px; text-align: center; font-variant-numeric: tabular-nums; font-size: 0.9rem; font-weight: 600; }
+.stepper output { min-width: 50px; padding: 0 4px; white-space: nowrap; text-align: center; font-variant-numeric: tabular-nums; font-size: 0.9rem; font-weight: 600; }
+.unit-seg { display: inline-flex; border: 1.5px solid var(--line); border-radius: 999px; padding: 2px; margin-right: 8px; }
+.unit-seg button { border: 0; background: transparent; border-radius: 999px; padding: 6px 10px; font-size: 0.8rem; color: var(--lichen); }
+.unit-seg button[aria-pressed="true"] { background: var(--pine); color: var(--paper); }
 
 .cat-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 4px; }
 .cat-tabs::-webkit-scrollbar { display: none; }
@@ -413,3 +416,5 @@ select.input { width: 100%; text-overflow: ellipsis; }
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .two-col .field { display: grid; gap: 6px; min-width: 0; }
 @media (max-width: 420px) { .two-col { grid-template-columns: 1fr; } }
+.sound-pick { display: grid; gap: 10px; }
+.sound-pick > .field { display: grid; gap: 6px; }
