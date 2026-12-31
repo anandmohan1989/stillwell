@@ -1028,7 +1028,7 @@ function prestart(routine) {
 // Player
 // ===========================================================================
 // keep in step with VERSION in sw.js
-const APP_VERSION = 12;
+const APP_VERSION = 13;
 const P = { on: false };
 let updateReady = false;
 const playerEl = $('#player');

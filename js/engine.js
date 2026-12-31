@@ -14,7 +14,7 @@ const CLOSING_LONG = [
   ['Now let go of any practice, and simply rest.', 7],
   ['Feel your whole body, sitting here, breathing.', 7],
   ['Notice the sounds around you, and the space you are in.', 6],
-  ['Take this calm with you into your day. When you are ready, gently open your eyes.', 4],
+  [CLOSING_MID, 4], // no 'into your day': sessions also end at night
 ];
 const CHECKS = [
   'Check that you are still comfortable.',

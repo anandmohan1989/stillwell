@@ -87,10 +87,9 @@ export const VARIANTS = [
   },
   {
     id: '478',
-    tod: ['evening'],
     cat: 'breath',
     name: '4-7-8 relaxing breath',
-    blurb: 'In for 4, hold for 7, slowly out through the mouth for 8. Calming before sleep. If you feel lightheaded, breathe normally.',
+    blurb: 'In for 4, hold for 7, slowly out through the mouth for 8. Deeply calming at any time, and a good choice before sleep. If you feel lightheaded, breathe normally.',
     range: [2, 5],
     def: 2,
     intro: 'The four seven eight breath. In through the nose for four, hold for seven, and out through the mouth for eight.',
@@ -471,7 +470,6 @@ export const VARIANTS = [
   },
   {
     id: 'aff-confidence',
-    tod: ['morning', 'day'],
     cat: 'affirm',
     name: 'Steady confidence',
     blurb: 'Quiet self-trust before a hard conversation, a presentation or a big day.',
@@ -562,8 +560,10 @@ export const VARIANTS = [
   },
 ];
 
-// Times of day. A practice tagged with some of these suits only those times
-// (no tag: any time). Surprise blocks pick from what suits the hour.
+// Times of day. A practice is tagged only when its spoken words belong to a
+// time ("begin your day", "the day is done"); everything else suits any hour.
+// Ready-made sessions named for a time ("Before sleep") are tagged too.
+// Surprise blocks pick from what suits the hour.
 export const TIME_OF_DAY = { morning: 'Morning', day: 'Daytime', evening: 'Evening' };
 export function partOfDay(date = new Date()) {
   const h = date.getHours();
