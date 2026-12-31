@@ -3,11 +3,11 @@
 // coherent breathing, MBSR-style body scan, sound meditation, etc.).
 
 export const CATEGORIES = {
-  breath: { name: 'Breathing', color: 'var(--c-breath)', hex: '#7FA7BF' },
-  body: { name: 'Body scan', color: 'var(--c-body)', hex: '#A48AAE' },
-  sound: { name: 'Sounds & senses', color: 'var(--c-sound)', hex: '#C3A55A' },
-  mind: { name: 'Mindfulness', color: 'var(--c-mind)', hex: '#86A383' },
-  affirm: { name: 'Affirmations', color: 'var(--c-affirm)', hex: '#C4918F' },
+  breath: { name: 'Breathing', color: 'var(--c-breath)', hex: '#7FA7BF' , blurb: 'Paced breathing to calm or steady you. A ping marks each change.' },
+  body: { name: 'Body scan', color: 'var(--c-body)', hex: '#A48AAE' , blurb: 'Move attention through the body and let tension go.' },
+  sound: { name: 'Sounds & senses', color: 'var(--c-sound)', hex: '#C3A55A' , blurb: 'Use hearing and the other senses to arrive in the present.' },
+  mind: { name: 'Mindfulness', color: 'var(--c-mind)', hex: '#86A383' , blurb: 'Rest attention on the breath, on thoughts, or on the whole moment.' },
+  affirm: { name: 'Affirmations', color: 'var(--c-affirm)', hex: '#C4918F' , blurb: 'Short, kind phrases, said slowly, with time to let them land.' },
 };
 
 export const CATEGORY_ORDER = ['breath', 'body', 'sound', 'mind', 'affirm'];

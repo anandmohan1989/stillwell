@@ -297,24 +297,29 @@ export function totalMinutes(blocks) {
 
 // Simple "make one for me": share a target length across the four practice types.
 export function suggestBlocks(targetMin) {
-  if (targetMin <= 1) return [{ v: 'pause1', min: 1 }];
-  if (targetMin <= 3) return [{ v: 'sigh', min: 1 }, { v: 'breath-aware', min: targetMin - 1 }];
-  if (targetMin <= 6)
-    return [
-      { v: 'box', min: 2 },
-      { v: 'scan-quick', min: Math.max(1, targetMin - 4) },
-      { v: 'listen-quick', min: 2 },
-    ].filter((b) => b.min > 0);
+  const t = Math.round(targetMin);
+  if (t <= 1) return [{ v: 'pause1', min: 1 }];
+  if (t === 2) return [{ v: 'sigh', min: 1 }, { v: 'listen-quick', min: 1 }];
+  if (t === 3) return [{ v: 'sigh', min: 1 }, { v: 'breath-aware', min: 2 }];
+  if (t <= 9) {
+    // breathe, check in with the body, then listen: always exactly t minutes
+    const box = t >= 6 ? 2 : 1;
+    const listen = t >= 8 ? 3 : t >= 5 ? 2 : 1;
+    return [{ v: 'box', min: box }, { v: 'scan-quick', min: t - box - listen }, { v: 'listen-quick', min: listen }];
+  }
   const breath = Math.max(2, Math.round(targetMin * 0.15));
   const sound = Math.max(2, Math.round(targetMin * 0.2));
   const body = Math.max(3, Math.round(targetMin * 0.35));
   const mind = Math.max(2, targetMin - breath - sound - body);
-  return [
+  const mix = [
     { v: targetMin >= 15 ? 'coherent' : 'calm46', min: breath },
     { v: 'scan-full', min: Math.max(5, body) },
     { v: 'sounds', min: sound },
     { v: 'breath-aware', min: mind },
   ].map((b) => ({ ...b, min: Math.min(b.min, VARIANT_BY_ID[b.v].range[1]) }));
+  // past an hour, finish with silent sitting for the rest
+  if (targetMin > 60) mix.push({ v: 'silent', min: Math.min(VARIANT_BY_ID.silent.range[1], targetMin - 60) });
+  return fitBlocks(mix, targetMin); // land on the length asked for
 }
 
 // Scale blocks to hit a target length, honouring each practice's allowed range.

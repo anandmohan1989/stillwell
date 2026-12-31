@@ -90,6 +90,7 @@ const ICON = {
   right: '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>',
   down: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
   x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  more: '<svg viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="18.5" cy="12" r="1.3" fill="currentColor"/></svg>',
   edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
   copy: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>',
   trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>',
@@ -222,10 +223,10 @@ function renderToday() {
 
     ${mine.length ? `
       <div class="sec-head"><h2>Your sessions</h2>${routines.length > 3 ? `<a href="#/sessions" class="link">All ${routines.length}</a>` : ''}</div>
-      <div class="routines">${mine.map((r) => routineRow(r)).join('')}</div>` : ''}
+      <div class="routines">${mine.map((r) => routineRow(r, { used })).join('')}</div>` : ''}
 
     <div class="sec-head"><h2>For ${when}</h2><a href="#/sessions" class="link">All ready-made</a></div>
-    <div class="routines">${suggested.map((p) => routineRow({ ...p, builtIn: true })).join('')}</div>
+    <div class="routines">${suggested.map((p) => routineRow({ ...p, builtIn: true }, { used })).join('')}</div>
 
     ${mine.length ? '' : `
       <div class="invite">
@@ -241,25 +242,60 @@ function todTags(tod) {
   return `<span class="sr-only">, suits </span><span class="tod-tags">${tod.map((t) => `<span class="tod tod-${t}">${TIME_OF_DAY[t]}</span>`).join('<span class="sr-only"> or </span>')}</span>`;
 }
 
-function routineRow(r, { manage = false } = {}) {
+// "today", "yesterday", "3 days ago", or a date
+function ago(iso) {
+  const d = new Date(iso); d.setHours(0, 0, 0, 0);
+  const t = new Date(); t.setHours(0, 0, 0, 0);
+  const n = Math.round((t - d) / 864e5);
+  if (n <= 0) return 'today';
+  if (n === 1) return 'yesterday';
+  if (n < 7) return `${n} days ago`;
+  return `on ${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`;
+}
+
+// One session in a list. Tap it (or the dots) for details and actions; the round button starts it.
+function routineRow(r, { used = lastPlayed() } = {}) {
   const total = totalMinutes(r.blocks);
-  const meta = r.builtIn && r.note ? r.note : `${fmtMin(total)}, ${plural(r.blocks.length, 'practice')}`;
+  const played = used.get(r.id);
+  const meta = r.builtIn && r.note
+    ? `${fmtMin(total)}. ${r.note}`
+    : `${fmtMin(total)}, ${plural(r.blocks.length, 'practice')}.${played ? ` Played ${ago(played)}.` : ''}`;
   return `
     <div class="routine">
-      <div>
+      <div class="r-main" data-action="open-routine" data-id="${r.id}">
         <h3>${esc(r.name)}${todTags(r.tod)}</h3>
-        <p class="meta">${r.builtIn ? `${fmtMin(total)}. ` : ''}${esc(meta)}</p>
+        <p class="meta">${esc(meta)}</p>
       </div>
       <div class="actions">
-        ${manage && !r.builtIn ? `
-          <button class="icon-btn" data-action="edit" data-id="${r.id}" aria-label="Edit ${esc(r.name)}">${ICON.edit}</button>
-          <button class="icon-btn" data-action="dup" data-id="${r.id}" aria-label="Duplicate ${esc(r.name)}">${ICON.copy}</button>
-          <button class="icon-btn" data-action="del" data-id="${r.id}" aria-label="Delete ${esc(r.name)}">${ICON.trash}</button>` : ''}
-        ${manage && r.builtIn ? `<button class="icon-btn" data-action="dup" data-id="${r.id}" aria-label="Edit a copy of ${esc(r.name)}">${ICON.copy}</button>` : ''}
+        <button class="icon-btn" data-action="open-routine" data-id="${r.id}" aria-label="More for ${esc(r.name)}">${ICON.more}</button>
         <button class="play" data-action="prestart" data-id="${r.id}" aria-label="Start ${esc(r.name)}">${ICON.play}</button>
       </div>
       ${stripHTML(r.blocks)}
     </div>`;
+}
+
+// A session in full, with everything you can do to it.
+function openRoutine(id) {
+  const r = findRoutine(id);
+  if (!r) return;
+  const played = lastPlayed().get(r.id);
+  const total = totalMinutes(r.blocks);
+  openSheet(`
+    <h2>${esc(r.name)}${todTags(r.tod)}</h2>
+    <p class="muted">${esc(r.builtIn && r.note ? `${fmtMin(total)}. ${r.note}` : `${fmtMin(total)}, ${plural(r.blocks.length, 'practice')}.${played ? ` Last played ${ago(played)}.` : ' Not played yet.'}`)}</p>
+    <div class="stack">
+      ${stripHTML(r.blocks, { cls: 'tall' })}
+      <ul class="practice-list">${r.blocks.map((b, i) => { const v = VARIANT_BY_ID[b.v]; if (!v) return ''; const name = v.surprise ? `${v.name} (now: ${pickDaily(b, i).name})` : v.name; return `<li><span class="dot ${v.cat}"></span><span>${esc(name)}</span><span class="muted">${blockLen(b)}</span></li>`; }).join('')}</ul>
+      <p class="muted small">${esc(soundSummary(r.sound))}</p>
+    </div>
+    <div class="sheet-actions">
+      <button class="btn block" data-action="prestart" data-id="${r.id}">Start</button>
+      <div class="row">
+        ${r.builtIn ? '' : `<button class="btn quiet sm" data-action="edit" data-id="${r.id}">Edit</button>`}
+        <button class="btn quiet sm" data-action="dup" data-id="${r.id}">Edit a copy</button>
+        ${r.builtIn ? '' : `<button class="btn danger sm" data-action="del" data-id="${r.id}">Delete</button>`}
+      </div>
+    </div>`);
 }
 
 // ===========================================================================
@@ -297,6 +333,20 @@ function soundSelect(kind, current, withSame) {
   return opts.map(([v, l]) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(l)}</option>`).join('');
 }
 
+function soundLabel(kind, value) {
+  if (!value || value === SAME) return null;
+  const o = soundOptions(kind).find(([v]) => v === value);
+  return o ? o[1] : null;
+}
+// "Sound: Deep male voice, soft piano, rain." or "Sound as in Settings."
+function soundSummary(sound = {}) {
+  const kinds = ['voice', 'music', 'nature'];
+  if (!kinds.some((k) => soundLabel(k, sound[k]))) return 'Sound as in Settings.';
+  const [v, m, n] = kinds.map((k) => soundLabel(k, sound[k]) || settingsLabel(k));
+  const lc = (t) => t.charAt(0).toLowerCase() + t.slice(1);
+  return `Sound: ${v}, ${m === 'None' ? 'no music' : lc(m)}, ${n === 'None' ? 'no nature sounds' : lc(n)}.`;
+}
+
 function renderBuild(arg) {
   if (arg && (!draft || draft.id !== arg)) {
     const r = routines.find((x) => x.id === arg);
@@ -312,45 +362,51 @@ function renderBuild(arg) {
     : `${fmtMin(diff)} over your target.`;
 
   const targets = [5, 10, 15, 20, 30, 45];
+  const custom = !targets.includes(draft.target);
+  const snd = draft.sound || {};
   view.innerHTML = `
     <input class="name-input" id="d-name" placeholder="Name this session" value="${esc(draft.name)}" maxlength="60" aria-label="Session name">
-    <p class="muted small" style="margin-top:6px">${draft.id ? 'Editing a saved session.' : 'Choose a length, then add practices in the order you want them.'}</p>
+    <p class="muted small" style="margin-top:6px">${draft.id ? 'Editing a saved session.' : 'Pick a length, then add practices in the order you want them.'}</p>
 
     <section class="planner" aria-label="Session plan">
-      <div class="spread">
-        <span class="total">${fmtMin(total)} of ${fmtMin(draft.target)}</span>
-        <span class="muted small">${status}</span>
+      <div class="plan-top">
+        <p class="total"><b>${fmtMin(total)}</b> of ${fmtMin(draft.target)}</p>
+        <span class="plan-status ${diff > 0 ? 'over' : ''}">${status}</span>
       </div>
-      <div class="targets" role="group" aria-label="Target length">
+      <div class="scroll-row targets" role="group" aria-label="Target length">
         ${targets.map((t) => `<button class="chip" data-action="target" data-t="${t}" aria-pressed="${draft.target === t}">${t} min</button>`).join('')}
-        <label class="chip" style="gap:4px" ${targets.includes(draft.target) ? '' : 'aria-pressed="true"'}>
-          <input id="d-target" type="number" min="1" max="120" value="${targets.includes(draft.target) ? '' : draft.target}" placeholder="Other" style="width:52px;border:0;background:transparent;padding:0" aria-label="Custom length in minutes"> min
+        <label class="chip other" ${custom ? 'aria-pressed="true"' : ''}>
+          <input id="d-target" type="number" inputmode="numeric" min="1" max="120" value="${custom ? draft.target : ''}" placeholder="Other" aria-label="Custom length in minutes"> min
         </label>
       </div>
       ${stripHTML(draft.blocks, { target: draft.target, cls: 'tall' })}
-      <div class="row wrap">
-        <button class="btn quiet sm" data-action="suggest">Suggest a mix</button>
-        <button class="btn quiet sm" data-action="fit" ${draft.blocks.length && diff ? '' : 'disabled'}>Fit to ${draft.target} min</button>
-        ${draft.blocks.length ? '<button class="btn ghost sm" data-action="clear">Clear</button>' : ''}
-      </div>
 
-      ${draft.blocks.length ? `<div class="blocks">${draft.blocks.map(blockRow).join('')}</div>` : ''}
+      ${draft.blocks.length ? `<div class="blocks">${draft.blocks.map(blockRow).join('')}</div>` : '<p class="plan-empty">Add practices from the list below, or let the app suggest a mix for this length.</p>'}
+
+      <div class="plan-actions">
+        <button class="btn quiet sm" data-action="suggest">${draft.blocks.length ? 'Suggest instead' : 'Suggest a mix'}</button>
+        ${draft.blocks.length && diff ? `<button class="btn quiet sm" data-action="fit">Fit to ${draft.target} min</button>` : ''}
+        ${draft.blocks.length ? '<button class="link" data-action="clear">Clear all</button>' : ''}
+      </div>
     </section>
 
-    <h2>Sound for this session</h2>
-    <div class="sound-pick">
-      <div class="field"><label class="lbl" for="d-voice">Voice</label><select id="d-voice" class="input" data-snd="voice">${soundSelect('voice', (draft.sound || {}).voice, true)}</select></div>
-      <div class="two-col">
-        <div class="field"><label class="lbl" for="d-music">Music</label><select id="d-music" class="input" data-snd="music">${soundSelect('music', (draft.sound || {}).music, true)}</select></div>
-        <div class="field"><label class="lbl" for="d-nature">Nature sounds</label><select id="d-nature" class="input" data-snd="nature">${soundSelect('nature', (draft.sound || {}).nature, true)}</select></div>
+    <details class="sound-box" ${draft.soundOpen ? 'open' : ''}>
+      <summary><span class="lbl">Sound for this session</span><span class="sum">${esc(soundSummary(snd).replace(/^Sound: /, ''))}</span></summary>
+      <div class="sound-pick">
+        <div class="field"><label class="lbl" for="d-voice">Voice</label><select id="d-voice" class="input" data-snd="voice">${soundSelect('voice', snd.voice, true)}</select></div>
+        <div class="two-col">
+          <div class="field"><label class="lbl" for="d-music">Music</label><select id="d-music" class="input" data-snd="music">${soundSelect('music', snd.music, true)}</select></div>
+          <div class="field"><label class="lbl" for="d-nature">Nature sounds</label><select id="d-nature" class="input" data-snd="nature">${soundSelect('nature', snd.nature, true)}</select></div>
+        </div>
+        <p class="muted small">Saved with this session. The start screen can still change them for one run.</p>
       </div>
-      <p class="muted small">Saved with this session. You can still change them on the start screen for one run.</p>
-    </div>
+    </details>
 
     <h2>Add a practice</h2>
-    <div class="cat-tabs" role="tablist" aria-label="Practice type">
+    <div class="scroll-row cat-tabs" role="tablist" aria-label="Practice type">
       ${CATEGORY_ORDER.map((c) => `<button class="chip" role="tab" data-action="cat" data-c="${c}" aria-pressed="${buildCat === c}" aria-selected="${buildCat === c}"><span class="dot ${c}"></span>${CATEGORIES[c].name}</button>`).join('')}
     </div>
+    <p class="muted small cat-blurb">${esc(CATEGORIES[buildCat].blurb || '')}</p>
     <div class="variants">
       ${[SURPRISE[buildCat], ...VARIANTS.filter((v) => v.cat === buildCat)].map(variantRow).join('')}
     </div>
@@ -360,9 +416,17 @@ function renderBuild(arg) {
       <button class="btn" data-action="start-draft" ${draft.blocks.length ? '' : 'disabled'}>Start</button>
     </div>
   `;
+  $('.sound-box').addEventListener('toggle', (e) => (draft.soundOpen = e.target.open));
+  // keep the chosen length and practice type in view in their scrolling rows
+  // (sideways only, so the page itself never jumps)
+  view.querySelectorAll('.scroll-row [aria-pressed="true"]').forEach((el) => {
+    const row = el.parentElement;
+    row.scrollLeft = el.offsetLeft - row.offsetLeft - (row.clientWidth - el.offsetWidth) / 2;
+  });
   $('#d-name').addEventListener('input', (e) => (draft.name = e.target.value));
   view.querySelectorAll('select[data-snd]').forEach((el) => el.addEventListener('change', () => {
     draft.sound = { ...(draft.sound || {}), [el.dataset.snd]: el.value };
+    $('.sound-box .sum').textContent = soundSummary(draft.sound).replace(/^Sound: /, '');
   }));
   $('#d-target').addEventListener('change', (e) => {
     const n = clamp(parseInt(e.target.value, 10) || 0, 1, 120);
@@ -400,14 +464,13 @@ function blockRow(b, i) {
   return `
     <div class="block-row">
       <span class="dot ${v.cat}"></span>
-      <div><div class="name">${esc(v.name)}${todTags(v.tod)}</div><div class="cat">${sub}</div></div>
-      <div class="tools">
-        ${unit}
-        ${stepper}
-        <button class="icon-btn" data-action="mvup" data-i="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Move up">${ICON.up}</button>
-        <button class="icon-btn" data-action="mvdown" data-i="${i}" ${i === draft.blocks.length - 1 ? 'disabled' : ''} aria-label="Move down">${ICON.down}</button>
+      <div class="b-head"><div class="name">${esc(v.name)}${todTags(v.tod)}</div><div class="cat">${sub}</div></div>
+      <div class="b-acts">
+        <button class="icon-btn" data-action="mvup" data-i="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Move ${esc(v.name)} up">${ICON.up}</button>
+        <button class="icon-btn" data-action="mvdown" data-i="${i}" ${i === draft.blocks.length - 1 ? 'disabled' : ''} aria-label="Move ${esc(v.name)} down">${ICON.down}</button>
         <button class="icon-btn" data-action="rm" data-i="${i}" aria-label="Remove ${esc(v.name)}">${ICON.x}</button>
       </div>
+      <div class="tools">${unit}${stepper}</div>
     </div>`;
 }
 
@@ -459,13 +522,21 @@ function saveDraft() {
 // Sessions
 // ===========================================================================
 function renderSessions() {
+  const used = lastPlayed();
+  // the ones you play most recently first, then the newest
+  const mine = [...routines].sort((a, b) => (used.get(b.id) || '').localeCompare(used.get(a.id) || '') || (b.created || '').localeCompare(a.created || ''));
+  const part = partOfDay();
+  const presets = [...PRESETS.filter((p) => p.tod && p.tod.includes(part)), ...PRESETS.filter((p) => !p.tod), ...PRESETS.filter((p) => p.tod && !p.tod.includes(part))];
   view.innerHTML = `
     <div class="spread"><h1>Sessions</h1><a class="btn sm" href="#/build" data-action="new">New session</a></div>
-    <h2>Your sessions</h2>
-    ${routines.length ? `<div class="routines">${routines.map((r) => routineRow(r, { manage: true })).join('')}</div>` : `
-      <div class="empty"><p>No saved sessions yet. Build one, or edit a copy of a ready-made session below.</p><a class="btn" href="#/build">Build a session</a></div>`}
-    <h2>Ready-made</h2>
-    <div class="routines">${PRESETS.map((p) => routineRow({ ...p, builtIn: true }, { manage: true })).join('')}</div>
+    <div class="sec-head"><h2>Yours</h2>${routines.length ? `<span class="muted small">${plural(routines.length, 'session')}</span>` : ''}</div>
+    ${mine.length ? `<div class="routines">${mine.map((r) => routineRow(r, { used })).join('')}</div>` : `
+      <div class="invite">
+        <p><b>No saved sessions yet.</b> Build one from scratch, or open a ready-made session below and edit a copy.</p>
+        <a class="btn sm" href="#/build" data-action="new">Build a session</a>
+      </div>`}
+    <div class="sec-head"><h2>Ready-made</h2><span class="muted small">Suited to now first</span></div>
+    <div class="routines">${presets.map((p) => routineRow({ ...p, builtIn: true }, { used })).join('')}</div>
   `;
 }
 
@@ -957,7 +1028,7 @@ function prestart(routine) {
 // Player
 // ===========================================================================
 // keep in step with VERSION in sw.js
-const APP_VERSION = 11;
+const APP_VERSION = 12;
 const P = { on: false };
 let updateReady = false;
 const playerEl = $('#player');
@@ -1250,7 +1321,7 @@ document.addEventListener('click', (e) => {
       startSession({ id: null, name: `One minute: ${v.name}`, blocks: [{ v: v.id, min: 1 }] }, { bg: bgOf(settings) });
       break;
     }
-    case 'prestart': { const r = findRoutine(id); if (r) prestart(r); break; }
+    case 'prestart': { const r = findRoutine(id); closeSheet(); if (r) prestart(r); break; }
     case 'try': {
       const v = VARIANT_BY_ID[el.dataset.v];
       prestart({ id: null, name: v.name, blocks: [{ v: v.id, min: v.def }] });
@@ -1305,15 +1376,17 @@ document.addEventListener('click', (e) => {
       break;
     }
     // --- sessions
-    case 'edit': draft = null; location.hash = `#/build/${id}`; break;
+    case 'edit': closeSheet(); draft = null; location.hash = `#/build/${id}`; break;
     case 'dup': {
       const r = findRoutine(id);
+      closeSheet();
       draft = { id: null, name: `${r.name} (copy)`, target: totalMinutes(r.blocks), blocks: r.blocks.map((b) => ({ ...b })), sound: { ...(r.sound || {}) } };
       location.hash = '#/build';
       break;
     }
     case 'del': {
       const r = routines.find((x) => x.id === id);
+      closeSheet();
       confirmSheet({ title: `Delete "${r.name}"?`, body: 'The session is removed from this device. Your log entries for it stay.', ok: 'Delete session' }, () => {
         routines = routines.filter((x) => x.id !== id); saveRoutines(); render(); toast('Session deleted');
       });
@@ -1321,6 +1394,7 @@ document.addEventListener('click', (e) => {
     }
     // --- log
     case 'open-entry': openEntry(id); break;
+    case 'open-routine': openRoutine(id); break;
     case 'log-day': {
       const k = el.dataset.k;
       logDay = !k || k === logDay ? null : k;
