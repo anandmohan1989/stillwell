@@ -1,4 +1,4 @@
-import { CATEGORIES, CATEGORY_ORDER, VARIANTS, VARIANT_BY_ID, PRESETS, QUICK, SURPRISE, TIME_OF_DAY } from './content.js';
+import { CATEGORIES, CATEGORY_ORDER, VARIANTS, VARIANT_BY_ID, PRESETS, QUICK, SURPRISE, TIME_OF_DAY, partOfDay } from './content.js';
 import { buildTimeline, totalMinutes, suggestBlocks, fitBlocks, clamp, setSpeechLengths, VOICE_SAMPLE, isRounds, roundsMinutes, maxRounds, cycleSec, pickDaily, canRounds } from './engine.js';
 import * as A from './audio.js';
 
@@ -86,6 +86,8 @@ const ICON = {
   skip: '<svg viewBox="0 0 24 24"><path d="M5 5v14l10-7zM17 5h2.5v14H17z"/></svg>',
   stop: '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
   up: '<svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>',
+  left: '<svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>',
+  right: '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>',
   down: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
   x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
@@ -131,6 +133,13 @@ window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); }
 // ===========================================================================
 // Stats
 // ===========================================================================
+const startOfWeek = (d = new Date()) => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const minLevel = (m) => (m <= 0 ? 0 : m < 5 ? 1 : m < 10 ? 2 : m < 20 ? 3 : 4);
+const WEEK_LETTERS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+// "7 h 26 min" for long totals, "12 min" or "40 sec" for short ones
+const fmtLong = (m) => (m >= 60 ? `${Math.floor(m / 60)} h${Math.round(m % 60) ? ` ${Math.round(m % 60)} min` : ''}` : fmtMin(Math.round(m * 10) / 10));
+
 function stats() {
   const days = new Map();
   log.forEach((e) => {
@@ -141,10 +150,30 @@ function stats() {
   const d = new Date();
   if (!days.has(dayKey(d))) d.setDate(d.getDate() - 1);
   while (days.has(dayKey(d))) { streak++; d.setDate(d.getDate() - 1); }
-  const weekAgo = Date.now() - 7 * 864e5;
-  const weekMin = log.filter((e) => new Date(e.start) >= weekAgo).reduce((a, e) => a + e.actualSec / 60, 0);
+  // longest run of days in a row, ever
+  let longest = 0, run = 0, prev = null;
+  [...days.keys()].sort().forEach((k) => {
+    const t = new Date(k + 'T12:00');
+    run = prev && Math.round((t - prev) / 864e5) === 1 ? run + 1 : 1;
+    longest = Math.max(longest, run); prev = t;
+  });
+  // this week runs from Monday, so it matches the week bars in the log
+  const wk = startOfWeek();
+  const week = [...Array(7)].map((_, i) => days.get(dayKey(addDays(wk, i))) || 0);
+  const lastWeek = [...Array(7)].map((_, i) => days.get(dayKey(addDays(wk, i - 7))) || 0);
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
   const totalMin = log.reduce((a, e) => a + e.actualSec / 60, 0);
-  return { days, streak, weekMin: Math.round(weekMin), totalMin: Math.round(totalMin), sessions: log.length, today: days.has(dayKey(new Date())) };
+  return {
+    days, streak, longest, week, weekMin: Math.round(sum(week)), lastWeekMin: Math.round(sum(lastWeek)),
+    weekDays: week.filter((m) => m > 0).length, totalMin, sessions: log.length, today: days.has(dayKey(new Date())),
+  };
+}
+
+// when each saved or ready-made session was last played
+function lastPlayed() {
+  const out = new Map();
+  log.forEach((e) => { if (e.routineId && !(out.get(e.routineId) > e.start)) out.set(e.routineId, e.start); });
+  return out;
 }
 
 // ===========================================================================
@@ -153,17 +182,34 @@ function stats() {
 function renderToday() {
   const h = new Date().getHours();
   const hello = h < 5 ? 'Still up' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+  const part = partOfDay();
   const s = stats();
   let line;
   if (!log.length) line = 'Start small. One minute counts.';
-  else if (s.streak > 1) line = `${s.streak} days in a row. ${s.weekMin} min this week.`;
-  else if (s.today) line = `You have sat today. ${s.weekMin} min this week.`;
-  else line = `${s.weekMin} min this week. A good moment to pause.`;
+  else if (s.streak > 1) line = `${s.streak} days in a row`;
+  else if (s.today) line = 'You have sat today';
+  else if (s.weekMin) line = `${fmtLong(s.weekMin)} this week`;
+  else line = 'A good moment to pause';
+  const todayIdx = (new Date().getDay() + 6) % 7;
+  const week = log.length ? `
+    <a class="weekline" href="#/log" aria-label="${esc(line)}. ${s.weekDays} of 7 days this week. Open your log.">
+      <span class="wdots" aria-hidden="true">${s.week.map((m, i) => `<i class="${m > 0 ? 'on' : ''} ${i === todayIdx ? 'now' : ''} ${i > todayIdx ? 'later' : ''}"></i>`).join('')}</span>
+      <span>${esc(line)}</span>
+    </a>` : `<p class="streakline">${esc(line)}</p>`;
 
-  const mine = routines.slice(0, 4);
+  // your sessions, the most recently played first
+  const used = lastPlayed();
+  const mine = [...routines].sort((a, b) => (used.get(b.id) || '').localeCompare(used.get(a.id) || '')).slice(0, 3);
+  // ready-made sessions that suit this time of day
+  const fits = PRESETS.filter((p) => !p.tod || p.tod.includes(part));
+  const suggested = [...fits.filter((p) => p.tod), ...fits.filter((p) => !p.tod)].slice(0, 3);
+  const when = { morning: 'this morning', day: 'this afternoon', evening: 'this evening' }[part];
+
   view.innerHTML = `
-    <h1 class="greet">${hello}</h1>
-    <p class="streakline">${esc(line)}</p>
+    <header class="today-head">
+      <h1 class="greet">${hello}</h1>
+      ${week}
+    </header>
 
     <section class="hero" aria-label="Quick one-minute meditation">
       <button class="ripple" data-action="quick" data-v="pause1" aria-label="Start a one-minute pause">
@@ -174,16 +220,18 @@ function renderToday() {
       </div>
     </section>
 
-    <h2>Your sessions</h2>
-    ${mine.length ? `<div class="routines">${mine.map(routineRow).join('')}</div>` : `
-      <div class="empty">
-        <p>Combine breathing, body scan, sounds, mindfulness and affirmations into a session that fits the time you have.</p>
-        <a class="btn" href="#/build">Build a session</a>
-      </div>`}
-    ${routines.length > 4 ? `<p style="margin-top:10px"><a href="#/sessions" class="btn ghost">See all ${routines.length} sessions</a></p>` : ''}
+    ${mine.length ? `
+      <div class="sec-head"><h2>Your sessions</h2>${routines.length > 3 ? `<a href="#/sessions" class="link">All ${routines.length}</a>` : ''}</div>
+      <div class="routines">${mine.map((r) => routineRow(r)).join('')}</div>` : ''}
 
-    <h2>Ready-made</h2>
-    <div class="routines">${PRESETS.map((p) => routineRow({ ...p, builtIn: true })).join('')}</div>
+    <div class="sec-head"><h2>For ${when}</h2><a href="#/sessions" class="link">All ready-made</a></div>
+    <div class="routines">${suggested.map((p) => routineRow({ ...p, builtIn: true })).join('')}</div>
+
+    ${mine.length ? '' : `
+      <div class="invite">
+        <p><b>Make it yours.</b> Combine breathing, body scan, sounds, mindfulness and affirmations to fit the time you have.</p>
+        <a class="btn sm" href="#/build">Build a session</a>
+      </div>`}
   `;
 }
 
@@ -424,72 +472,174 @@ function renderSessions() {
 // ===========================================================================
 // Log
 // ===========================================================================
+let logMonth = null; // first day of the month the calendar shows
+let logDay = null; // a day picked on the week bars or calendar, else the whole month
+const longDate = (k) => {
+  const d = new Date(k + 'T12:00');
+  if (k === dayKey(new Date())) return 'Today';
+  if (k === dayKey(Date.now() - 864e5)) return 'Yesterday';
+  return d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+};
+const monthName = (d) => d.toLocaleDateString(undefined, { month: 'long', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+
 function renderLog() {
+  if (!log.length) {
+    view.innerHTML = `
+      <h1>Log</h1>
+      <div class="empty" style="margin-top:22px"><p>Every session you finish is logged here, with the date, time, practices and how you felt.</p><a class="btn" href="#/today">Meditate now</a></div>`;
+    return;
+  }
   const s = stats();
-  // heatmap: 16 weeks ending this week, Monday-first rows
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  const dow = (today.getDay() + 6) % 7;
-  const startDay = new Date(today); startDay.setDate(today.getDate() - dow - 7 * 15);
+  const now = new Date(); now.setHours(0, 0, 0, 0);
+  const todayK = dayKey(now);
+  if (!logMonth) logMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+  const selK = logDay || todayK;
+
+  // --- this week: one bar a day, Monday first
+  const wk = startOfWeek();
+  const top = Math.max(10, ...s.week); // a quiet week still shows its shape
+  const diff = s.weekMin - s.lastWeekMin;
+  const compare = !s.lastWeekMin ? '' : diff > 0 ? ` ${fmtLong(diff)} more than last week.` : diff < 0 ? ` ${fmtLong(-diff)} less than last week.` : ' The same as last week.';
+  const streak = s.streak > 1 ? ` ${s.streak} days in a row.` : '';
+  const bars = s.week.map((m, i) => {
+    const d = addDays(wk, i), k = dayKey(d);
+    const later = d > now;
+    const name = d.toLocaleDateString(undefined, { weekday: 'long' });
+    return `<button class="wbar ${k === todayK ? 'now' : ''}" data-action="log-day" data-k="${k}" ${later ? 'disabled' : ''} aria-pressed="${k === selK}" aria-label="${name}: ${m ? fmtLong(m) : 'no sessions'}">
+      <span class="col"><span class="val">${k === selK && m ? Math.round(m) : ''}</span><i style="height:${m ? Math.max(5, (m / top) * 100) : 0}%"></i></span>
+      <span class="wd">${WEEK_LETTERS[i]}</span>
+    </button>`;
+  }).join('');
+
+  // --- the month calendar
+  const y = logMonth.getFullYear(), mo = logMonth.getMonth();
+  const first = new Date(y, mo, 1), daysIn = new Date(y, mo + 1, 0).getDate();
+  const lead = (first.getDay() + 6) % 7;
+  const firstEver = new Date(log.reduce((a, e) => (e.start < a ? e.start : a), log[0].start));
+  const canPrev = first > new Date(firstEver.getFullYear(), firstEver.getMonth(), 1);
+  const canNext = first < new Date(now.getFullYear(), now.getMonth(), 1);
   const cells = [];
-  for (let i = 0; i < 16 * 7; i++) {
-    const d = new Date(startDay); d.setDate(startDay.getDate() + i);
-    const m = s.days.get(dayKey(d)) || 0;
-    const lvl = m === 0 ? 0 : m < 5 ? 1 : m < 10 ? 2 : m < 20 ? 3 : 4;
-    cells.push(d > today ? '<i class="future"></i>' : `<i data-l="${lvl}" title="${d.toDateString()}: ${Math.round(m)} min"></i>`);
+  for (let i = 0; i < lead; i++) cells.push('<span></span>');
+  for (let n = 1; n <= daysIn; n++) {
+    const d = new Date(y, mo, n), k = dayKey(d);
+    const m = s.days.get(k) || 0;
+    const label = `${d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}: ${m ? fmtLong(m) : 'no sessions'}`;
+    cells.push(d > now
+      ? `<span class="cd later">${n}</span>`
+      : `<button class="cd ${k === todayK ? 'now' : ''}" data-l="${minLevel(m)}" data-action="log-day" data-k="${k}" aria-pressed="${k === logDay}" aria-label="${label}">${n}</button>`);
   }
 
+  // --- the month's entries (or one day's), newest first
+  const inMonth = log.filter((e) => { const d = new Date(e.start); return d.getFullYear() === y && d.getMonth() === mo; });
+  const shown = (logDay ? log.filter((e) => dayKey(e.start) === logDay) : inMonth).sort((a, b) => b.start.localeCompare(a.start));
   const byDay = new Map();
-  [...log].sort((a, b) => b.start.localeCompare(a.start)).forEach((e) => {
-    const k = dayKey(e.start);
-    if (!byDay.has(k)) byDay.set(k, []);
-    byDay.get(k).push(e);
-  });
-  const dayTitle = (k) => {
-    const d = new Date(k + 'T12:00');
-    const t = dayKey(new Date()), y = dayKey(Date.now() - 864e5);
-    if (k === t) return 'Today';
-    if (k === y) return 'Yesterday';
-    return d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
-  };
+  shown.forEach((e) => { const k = dayKey(e.start); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(e); });
+  const monthMin = inMonth.reduce((a, e) => a + e.actualSec / 60, 0);
+  const monthDays = new Set(inMonth.map((e) => dayKey(e.start))).size;
+  const moodCount = new Map();
+  inMonth.forEach((e) => e.mood && moodCount.set(e.mood, (moodCount.get(e.mood) || 0) + 1));
+  const topMood = [...moodCount].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0];
+  const monthLine = inMonth.length
+    ? `${plural(inMonth.length, 'session')}, ${fmtLong(monthMin)}, on ${plural(monthDays, 'day')}.${topMood ? ` Afterwards you most often felt ${MOODS.find((m) => m.v === topMood[0]).label.toLowerCase()}.` : ''}`
+    : `No sessions in ${monthName(logMonth)}.`;
 
   view.innerHTML = `
-    <div class="spread"><h1>Log</h1>${log.length ? '<button class="btn quiet sm" data-action="export-csv">Export CSV</button>' : ''}</div>
-    <div class="stats">
-      <div class="stat"><b>${s.streak}</b><span>day streak</span></div>
-      <div class="stat"><b>${s.weekMin}</b><span>min this week</span></div>
-      <div class="stat"><b>${s.sessions}</b><span>sessions</span></div>
-      <div class="stat"><b>${s.totalMin}</b><span>min in total</span></div>
-    </div>
-    <div class="heat" aria-label="Minutes meditated per day, last 16 weeks">
-      <div class="spread"><span class="lbl">Last 16 weeks</span></div>
-      <div class="heat-grid">${cells.join('')}</div>
-      <div class="heat-legend">Less <i style="background:#DFE5DD"></i><i style="background:#BFD0BC"></i><i style="background:#94B190"></i><i style="background:#5F8460"></i><i style="background:#2F5638"></i> More</div>
-    </div>
-    ${log.length ? [...byDay].map(([k, list]) => `
-      <section class="day"><h3>${dayTitle(k)}</h3>
-        ${list.map(entryRow).join('')}
-      </section>`).join('') : `<div class="empty" style="margin-top:22px"><p>Every session you finish is logged here, with the date, time, practices and how you felt.</p><a class="btn" href="#/today">Meditate now</a></div>`}
+    <div class="spread"><h1>Log</h1><button class="btn quiet sm" data-action="export-csv">Export CSV</button></div>
+
+    <section class="lg-week" aria-label="This week">
+      <p class="lg-big"><b>${fmtLong(s.weekMin)}</b> this week</p>
+      <p class="lg-sub">${s.weekDays ? `On ${plural(s.weekDays, 'day')}.` : 'Nothing yet this week.'}${compare}${streak}</p>
+      <div class="wbars">${bars}</div>
+    </section>
+
+    <section class="lg-cal" aria-label="Calendar">
+      <div class="cal-head">
+        <h2>${monthName(logMonth)}</h2>
+        <div class="row" style="gap:2px">
+          <button class="icon-btn" data-action="log-month" data-d="-1" ${canPrev ? '' : 'disabled'} aria-label="Previous month">${ICON.left}</button>
+          <button class="icon-btn" data-action="log-month" data-d="1" ${canNext ? '' : 'disabled'} aria-label="Next month">${ICON.right}</button>
+        </div>
+      </div>
+      <p class="lg-sub">${esc(monthLine)}</p>
+      <div class="cal-grid" role="group" aria-label="Days in ${monthName(logMonth)}">
+        ${WEEK_LETTERS.map((l) => `<span class="wh" aria-hidden="true">${l}</span>`).join('')}
+        ${cells.join('')}
+      </div>
+      <div class="cal-key" aria-hidden="true"><span>Minutes a day</span>
+        <i data-l="1"></i>under 5 <i data-l="2"></i>5 to 9 <i data-l="3"></i>10 to 19 <i data-l="4"></i>20 or more
+      </div>
+    </section>
+
+    ${logDay ? `<div class="sec-head"><h2>${esc(longDate(logDay))}</h2><button class="link" data-action="log-day" data-k="">All of ${monthName(logMonth)}</button></div>` : ''}
+    ${shown.length ? [...byDay].map(([k, list]) => `
+      <section class="day">${logDay ? '' : `<h3>${esc(longDate(k))}</h3>`}
+        <div class="entries">${list.map(entryRow).join('')}</div>
+      </section>`).join('') : `<p class="muted" style="margin-top:18px">${logDay ? 'No sessions on this day.' : ''}</p>`}
+
+    <p class="lg-all">All time: ${plural(s.sessions, 'session')}, ${fmtLong(s.totalMin)}. Longest run: ${plural(s.longest, 'day')} in a row.</p>
   `;
 }
 
 function entryRow(e) {
   const t = new Date(e.start).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
   const mins = Math.round(e.actualSec / 60 * 10) / 10;
-  const planned = Math.round(e.plannedSec / 60);
-  const detail = e.completed ? `${fmtMin(mins)}` : `${fmtMin(mins)} of ${planned} min, ended early`;
-  const practices = e.blocks.map((b) => VARIANT_BY_ID[b.v]?.name).filter(Boolean).join(', ');
   const mood = MOODS.find((m) => m.v === e.mood);
+  const practices = e.blocks.map((b) => VARIANT_BY_ID[b.v]?.name).filter(Boolean).join(', ');
   return `
-    <div class="entry">
+    <button class="entry" data-action="open-entry" data-id="${e.id}">
       <time datetime="${e.start}">${t}</time>
-      <div>
-        <div class="what">${esc(e.name)}${mood ? `<span class="tag">${mood.label}</span>` : ''}</div>
-        <div class="detail">${detail}. ${esc(practices)}</div>
-        ${e.note ? `<p class="note">${esc(e.note)}</p>` : ''}
-        ${stripHTML(e.blocks)}
-      </div>
-      <button class="icon-btn" data-action="del-entry" data-id="${e.id}" aria-label="Delete this entry">${ICON.trash}</button>
-    </div>`;
+      <span class="body">
+        <span class="what">${esc(e.name)}</span>
+        <span class="detail">${e.completed ? '' : 'Ended early. '}${esc(practices)}</span>
+        ${e.note ? `<span class="note">${esc(e.note)}</span>` : ''}
+      </span>
+      <span class="side">
+        <span class="mins">${fmtMin(mins)}</span>
+        ${mood ? `<span class="face" title="${mood.label}">${moodFace(mood)}<span class="sr-only">Felt ${mood.label}</span></span>` : ''}
+      </span>
+    </button>`;
+}
+
+// One entry in full: change how you felt or the note, or delete it.
+function openEntry(id) {
+  const e = log.find((x) => x.id === id);
+  if (!e) return;
+  const d = new Date(e.start);
+  const t = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  const mins = Math.round(e.actualSec / 60 * 10) / 10;
+  const len = e.completed ? fmtMin(mins) : `${fmtMin(mins)} of ${Math.round(e.plannedSec / 60)} min, ended early`;
+  let mood = e.mood || null;
+  openSheet(`
+    <h2>${esc(e.name)}</h2>
+    <p class="muted">${esc(longDate(dayKey(d)))}, ${t}. ${len}.</p>
+    <div class="stack">
+      ${stripHTML(e.blocks, { cls: 'tall' })}
+      <ul class="practice-list">${e.blocks.map((b) => { const v = VARIANT_BY_ID[b.v]; return v ? `<li><span class="dot ${v.cat}"></span><span>${esc(v.name)}</span><span class="muted">${blockLen(b)}</span></li>` : ''; }).join('')}</ul>
+      <span class="lbl">How you felt afterwards</span>
+      <div class="moods" id="e-moods">${MOODS.map((m) => `<button data-mood="${m.v}" aria-pressed="${m.v === mood}">${moodFace(m)}<span>${m.label}</span></button>`).join('')}</div>
+      <textarea class="input" id="e-note" placeholder="A note for your log (optional)">${esc(e.note || '')}</textarea>
+    </div>
+    <div class="bar">
+      <button class="btn danger" id="e-del">Delete entry</button>
+      <button class="btn" id="e-save">Save</button>
+    </div>`,
+  (sh) => {
+    sh.querySelectorAll('[data-mood]').forEach((b) => b.addEventListener('click', () => {
+      const v = Number(b.dataset.mood);
+      mood = mood === v ? null : v; // tap again to clear
+      sh.querySelectorAll('[data-mood]').forEach((x) => x.setAttribute('aria-pressed', Number(x.dataset.mood) === mood));
+    }));
+    $('#e-save', sh).addEventListener('click', () => {
+      e.mood = mood;
+      e.note = $('#e-note', sh).value.trim();
+      saveLog(); closeSheet(); render(); toast('Entry updated');
+    });
+    $('#e-del', sh).addEventListener('click', () => {
+      confirmSheet({ title: 'Delete this log entry?', body: 'This cannot be undone.', ok: 'Delete entry' }, () => {
+        log = log.filter((x) => x.id !== id); saveLog(); render(); toast('Entry deleted');
+      });
+    });
+  });
 }
 
 function exportCSV() {
@@ -807,7 +957,7 @@ function prestart(routine) {
 // Player
 // ===========================================================================
 // keep in step with VERSION in sw.js
-const APP_VERSION = 10;
+const APP_VERSION = 11;
 const P = { on: false };
 let updateReady = false;
 const playerEl = $('#player');
@@ -1170,11 +1320,21 @@ document.addEventListener('click', (e) => {
       break;
     }
     // --- log
-    case 'del-entry':
-      confirmSheet({ title: 'Delete this log entry?', body: 'This cannot be undone.', ok: 'Delete entry' }, () => {
-        log = log.filter((x) => x.id !== id); saveLog(); render();
-      });
+    case 'open-entry': openEntry(id); break;
+    case 'log-day': {
+      const k = el.dataset.k;
+      logDay = !k || k === logDay ? null : k;
+      if (logDay) { const d = new Date(logDay + 'T12:00'); logMonth = new Date(d.getFullYear(), d.getMonth(), 1); }
+      renderLog();
+      if (logDay) document.querySelector('.sec-head')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       break;
+    }
+    case 'log-month': {
+      logMonth = new Date(logMonth.getFullYear(), logMonth.getMonth() + Number(el.dataset.d), 1);
+      logDay = null;
+      renderLog();
+      break;
+    }
     case 'export-csv': exportCSV(); break;
     // --- settings
     case 'set': {
