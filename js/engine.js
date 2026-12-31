@@ -12,10 +12,12 @@ const CLOSING_SHORT = 'Gently, come back.';
 const CLOSING_MID = 'Take this calm with you. When you are ready, gently open your eyes.';
 const CLOSING_LONG = [
   ['Now let go of any practice, and simply rest.', 7],
-  ['Feel your whole body, sitting here, breathing.', 7],
+  ['Feel your whole body, here, breathing.', 7],
   ['Notice the sounds around you, and the space you are in.', 6],
   [CLOSING_MID, 4], // no 'into your day': sessions also end at night
 ];
+// for a session that ends eyes-open (walking, stretching, savouring)
+const CLOSING_OPEN = 'Take this calm with you, into whatever comes next.';
 const CHECKS = [
   'Check that you are still comfortable.',
   'Make sure you are still comfortable, and settle again.',
@@ -50,11 +52,16 @@ export function cueMode(v) {
   return { voice: 'count', 'voice-then-tone': 'count-then-ping', tone: 'ping', quiet: 'ping', 'count-then-quiet': 'count-then-ping' }[v] || v || 'count-then-ping';
 }
 
-function closingFor(totalSec, rate) {
+// The closing fits how the last practice ends: Drift to sleep simply fades
+// (no words, no bell); eyes-open practices don't ask you to open your eyes.
+function closingFor(totalSec, rate, last = {}) {
+  if (last.fadeOut) return { lines: [], sec: 3, fade: true };
+  const end = last.eyesOpen ? CLOSING_OPEN : CLOSING_MID;
   if (totalSec <= 90) return { lines: [[CLOSING_SHORT, 2]], sec: estSpeech(CLOSING_SHORT, rate) + 3 };
-  if (totalSec < 240) return { lines: [[CLOSING_MID, 3]], sec: estSpeech(CLOSING_MID, rate) + 4 };
-  const sec = CLOSING_LONG.reduce((a, [t, g]) => a + estSpeech(t, rate) + g, 0) + 1;
-  return { lines: CLOSING_LONG, sec };
+  if (totalSec < 240) return { lines: [[end, 3]], sec: estSpeech(end, rate) + 4 };
+  const lines = [...CLOSING_LONG.slice(0, -1), [end, 4]];
+  const sec = lines.reduce((a, [t, g]) => a + estSpeech(t, rate) + g, 0) + 1;
+  return { lines, sec };
 }
 
 /**
@@ -70,7 +77,8 @@ export function buildTimeline(blocks, opts = {}) {
   const outBlocks = [];
   const valid = blocks.filter((b) => VARIANT_BY_ID[b.v]);
   const totalSec = valid.reduce((a, b) => a + Math.round(b.min * 60), 0);
-  const closing = closingFor(totalSec, rate);
+  const lastV = valid.length ? pickDaily(valid[valid.length - 1], valid.length - 1, opts.date) : null;
+  const closing = closingFor(totalSec, rate, lastV || {});
   const short = totalSec <= 90;
   let t = 0;
 
@@ -105,7 +113,7 @@ export function buildTimeline(blocks, opts = {}) {
       events.push({ at, type: 'speak', text, block: outBlocks.length - 1, closing: true });
       at += estSpeech(text, rate) + gap;
     }
-    events.push({ at: total, type: 'bell', kind: 'end' });
+    if (!closing.fade) events.push({ at: total, type: 'bell', kind: 'end' });
   }
 
   // optional interval bells, kept away from speech-heavy moments
@@ -118,7 +126,7 @@ export function buildTimeline(blocks, opts = {}) {
   }
 
   events.sort((a, b) => a.at - b.at || order(a) - order(b));
-  return { total, blocks: outBlocks, events };
+  return { total, blocks: outBlocks, events, fadeOut: !!closing.fade };
 }
 
 function order(e) {
@@ -252,7 +260,7 @@ function scriptedEvents(v, avail, minutes, { rate, first }) {
   const speech = steps.reduce((a, s) => a + lenOf(s), 0);
   const silence = Math.max(0, avail - speech);
   const W = steps.reduce((a, s) => a + (s.w || 1), 0);
-  const pool = v.silent ? [] : REMINDERS[v.cat] || [];
+  const pool = v.silent || v.reminders === false ? [] : REMINDERS[v.cat] || [];
   let ri = Math.floor(Math.random() * Math.max(1, pool.length));
   const ev = [];
   let at = 0;
@@ -361,7 +369,7 @@ export const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 
 // Every line the app can speak, for recording the natural voices.
 export function allSpokenLines() {
-  const out = new Set([CLOSING_SHORT, CLOSING_MID, ...CLOSING_LONG.map((c) => c[0]), ...CHECKS, ...COUNT_WORDS, BREATH_SHORT_OUTRO, VOICE_SAMPLE]);
+  const out = new Set([CLOSING_SHORT, CLOSING_MID, CLOSING_OPEN, ...CLOSING_LONG.map((c) => c[0]), ...CHECKS, ...COUNT_WORDS, BREATH_SHORT_OUTRO, VOICE_SAMPLE]);
   const add = (t) => t && out.add(t);
   for (const v of Object.values(VARIANT_BY_ID)) {
     add(v.intro); add(v.outro);

@@ -1028,7 +1028,7 @@ function prestart(routine) {
 // Player
 // ===========================================================================
 // keep in step with VERSION in sw.js
-const APP_VERSION = 13;
+const APP_VERSION = 14;
 const P = { on: false };
 let updateReady = false;
 const playerEl = $('#player');
@@ -1234,7 +1234,7 @@ function finish(completed) {
   clearInterval(P.timer);
   syncAudioSettings(); // back to the voice chosen in Settings
   if (!completed) { A.stopSpeech(); A.bell('transition'); }
-  A.stopAmbience(completed ? 6 : 2);
+  A.stopAmbience(completed ? (P.tl.fadeOut ? 40 : 6) : 2); // a sleep ending fades out slowly
   wake(false);
 
   if (actual < 20) {

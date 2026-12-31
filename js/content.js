@@ -3,14 +3,16 @@
 // coherent breathing, MBSR-style body scan, sound meditation, etc.).
 
 export const CATEGORIES = {
-  breath: { name: 'Breathing', color: 'var(--c-breath)', hex: '#7FA7BF' , blurb: 'Paced breathing to calm or steady you. A ping marks each change.' },
-  body: { name: 'Body scan', color: 'var(--c-body)', hex: '#A48AAE' , blurb: 'Move attention through the body and let tension go.' },
-  sound: { name: 'Sounds & senses', color: 'var(--c-sound)', hex: '#C3A55A' , blurb: 'Use hearing and the other senses to arrive in the present.' },
-  mind: { name: 'Mindfulness', color: 'var(--c-mind)', hex: '#86A383' , blurb: 'Rest attention on the breath, on thoughts, or on the whole moment.' },
-  affirm: { name: 'Affirmations', color: 'var(--c-affirm)', hex: '#C4918F' , blurb: 'Short, kind phrases, said slowly, with time to let them land.' },
+  breath: { name: 'Breathing', color: 'var(--c-breath)', hex: '#7FA7BF', blurb: 'Paced breathing to calm or steady you. A ping marks each change.' },
+  body: { name: 'Body scan', color: 'var(--c-body)', hex: '#A48AAE', blurb: 'Move attention through the body and let tension go.' },
+  sound: { name: 'Sounds & senses', color: 'var(--c-sound)', hex: '#C3A55A', blurb: 'Use hearing and the other senses to arrive in the present.' },
+  mind: { name: 'Mindfulness', color: 'var(--c-mind)', hex: '#86A383', blurb: 'Rest attention on the breath, on thoughts, or on the whole moment.' },
+  visual: { name: 'Visualization', color: 'var(--c-visual)', hex: '#4F5FA8', blurb: 'Guided pictures in the mind: calm places, soothing light, a good day ahead.' },
+  move: { name: 'Movement', color: 'var(--c-move)', hex: '#A8573A', blurb: 'Gentle stretching, shaking and walking, with attention on the body.' },
+  affirm: { name: 'Affirmations', color: 'var(--c-affirm)', hex: '#C4918F', blurb: 'Short, kind phrases, said slowly, with time to let them land.' },
 };
 
-export const CATEGORY_ORDER = ['breath', 'body', 'sound', 'mind', 'affirm'];
+export const CATEGORY_ORDER = ['breath', 'body', 'sound', 'mind', 'visual', 'move', 'affirm'];
 
 // Affirmation steps: each phrase is spoken, then repeated, with quiet after
 // it for the listener to say it silently (minQuiet seconds at least). Later phrases join only in
@@ -50,6 +52,16 @@ export const REMINDERS = {
     'Let thoughts come and go, like clouds passing across the sky.',
     'Soften the body. Rest in this breath.',
     'Nothing to do, nowhere to go. Just this moment.',
+  ],
+  visual: [
+    'If your mind has wandered, gently return to the scene.',
+    'The picture can be clear or faint. How it feels matters more than how it looks.',
+    'Breathe, and let yourself rest here.',
+  ],
+  move: [
+    'Move gently, and stay within what feels good.',
+    'Let the breath set the pace.',
+    'Notice the feeling of the body, moving.',
   ],
   affirm: [
     'Let the last phrase echo quietly in your mind.',
@@ -162,6 +174,21 @@ export const VARIANTS = [
     outro: 'Lower your hand, and breathe naturally through both nostrils.',
   },
 
+  {
+    id: 'bee',
+    cat: 'breath',
+    name: 'Humming bee breath',
+    blurb: 'Bhramari. Breathe in through the nose, then hum softly all the way out. The gentle buzz is soothing and quiets a busy mind.',
+    range: [1, 5],
+    def: 2,
+    intro: 'Humming bee breath. Close your lips. Breathe in through the nose, then hum softly, like a bee, all the way out.',
+    pattern: [
+      { p: 'in', s: 4, say: 'Breathe in', n: 0 },
+      { p: 'out', s: 7, say: 'Hum', n: 0 },
+    ],
+    outro: 'Now let the hum go, and listen to the quiet it leaves behind.',
+  },
+
   // ============================== BODY SCAN ===============================
   // settle: true = posture and arrival lines, spoken only when this practice
   // opens the session. Later practices get one short comfort check instead.
@@ -227,6 +254,61 @@ export const VARIANTS = [
     ],
   },
 
+  {
+    id: 'nidra',
+    cat: 'body',
+    name: 'Yoga nidra',
+    blurb: 'Deep rest lying down, also called non-sleep deep rest. Awareness moves quickly around the body, then the breath, then a calm image. Restores energy; fine to drift off.',
+    range: [10, 30],
+    def: 15,
+    reminders: false, // the guidance itself keeps you company
+    steps: [
+      { w: 0.3, min: 0, settle: true, text: 'Lie down on your back, if you can, with your arms resting by your sides. Let the eyes close.' },
+      { w: 0.4, min: 0, text: 'This is yoga nidra, a practice of deep rest. Your only task is to listen. If you drift off, that is fine.' },
+      { w: 0.4, min: 0, text: 'Take a few slow breaths, and let the body grow heavy.' },
+      { w: 0.8, min: 0, text: 'Now choose a short, positive phrase for yourself. Something like, I am at ease. Or, I am enough. Say it silently, three times.' },
+      { w: 0.06, min: 0, text: 'Now awareness will move around the body. Simply feel each part as it is named.' },
+      { w: 0.06, min: 0, text: 'The right hand. The thumb. The first finger. The second finger. The third finger. The little finger. The palm. The back of the hand. The wrist.' },
+      { w: 0.06, min: 0, text: 'The right elbow. The upper arm. The shoulder. The right side of the body. The hip. The thigh. The knee. The shin. The ankle. The heel. The sole of the right foot. The toes.' },
+      { w: 0.06, min: 0, text: 'The left hand. The thumb. The first finger. The second finger. The third finger. The little finger. The palm. The back of the hand. The wrist.' },
+      { w: 0.06, min: 0, text: 'The left elbow. The upper arm. The shoulder. The left side of the body. The hip. The thigh. The knee. The shin. The ankle. The heel. The sole of the left foot. The toes.' },
+      { w: 0.06, min: 12, text: 'The back of the body. Both shoulder blades. The whole spine. The lower back, resting. The back of the head.' },
+      { w: 0.06, min: 0, text: 'The face. The forehead. Both eyebrows. The eyes. The cheeks. The nose. The lips. The jaw.' },
+      { w: 1, min: 0, text: 'The whole body, all together. The whole body, resting.' },
+      { w: 2.2, min: 0, text: 'Now notice the breath, without changing it. Count each out-breath backwards, starting from ten. If you lose count, simply begin again at ten.' },
+      { w: 1.6, min: 15, text: 'Now feel heaviness. The whole body is heavy, sinking into the ground.', then: [{ after: 20, text: 'And now feel lightness. The body is light, as if it could float.' }] },
+      { w: 2, min: 20, text: 'Picture a still lake. The water is smooth, reflecting the sky. You are resting on its shore, completely at peace.' },
+      { w: 0.6, min: 0, text: 'Now return to your phrase. Say it silently, three times, and feel that it is true.' },
+      { w: 2, min: 0, text: 'Notice the whole body again, lying here, breathing, deeply rested.' },
+    ],
+  },
+  {
+    id: 'sleep-down',
+    cat: 'body',
+    name: 'Drift to sleep',
+    blurb: 'For lying in bed with the lights off. Slow breathing, a heavy, warm body and a slow count down. Ends without a bell, and the voice simply fades.',
+    tod: ['evening'],
+    range: [5, 30],
+    def: 10,
+    fadeOut: true, // when it ends a session: no closing words, no bell
+    reminders: false,
+    steps: [
+      { w: 0.3, min: 0, settle: true, text: 'Settle into bed, in whatever position is most comfortable for sleep. Let the eyes close.' },
+      { w: 0.6, min: 0, text: 'There is nothing more to do today. This time is only for rest.' },
+      { w: 1, min: 0, text: 'Let the breath slow down on its own. Each out-breath a little longer, and a little softer.' },
+      { w: 0.8, min: 0, text: 'Feel the weight of your head, sinking into the pillow.' },
+      { w: 0.8, min: 0, text: 'Let the face go slack. The jaw loose. The tongue resting.' },
+      { w: 0.9, min: 0, text: 'The shoulders melt down into the bed. The arms grow heavy, too heavy to lift.' },
+      { w: 0.8, min: 8, text: 'The chest and the belly rise and fall, slowly, all by themselves.' },
+      { w: 0.9, min: 0, text: 'The hips, the legs and the feet. Heavy, and warm, and still.' },
+      { w: 1.6, min: 10, text: 'Now count slowly down from ten, sinking a little deeper with each number. Ten.',
+        then: ['Nine.', 'Eight.', 'Seven.', 'Six.', 'Five.', 'Four.', 'Three.', 'Two.', 'One.'].map((text) => ({ after: 7, text })) },
+      { w: 0.8, min: 12, text: 'If thoughts come, let them float past. They can wait until morning.' },
+      { w: 1.2, min: 0, text: 'Sleep will come in its own time. You do not need to try. Just rest, heavy and warm.' },
+      { w: 1.4, min: 0, text: 'Let my voice fade now, and let yourself drift.' },
+    ],
+  },
+
   // ============================ SOUNDS & SENSES ===========================
   {
     id: 'sounds',
@@ -274,6 +356,27 @@ export const VARIANTS = [
       { w: 0.8, min: 0, text: 'Two things you can smell. Or simply the air as you breathe in.' },
       { w: 0.7, min: 0, text: 'And one thing you can taste.' },
       { w: 0.6, min: 0, text: 'You are here, in this place, in this moment.' },
+    ],
+  },
+
+  {
+    id: 'savour',
+    cat: 'sound',
+    name: 'Savouring',
+    blurb: 'Slowly enjoy a cup of tea or a small piece of food with every sense. Have it ready before you start.',
+    range: [2, 8],
+    def: 4,
+    eyesOpen: true,
+    steps: [
+      { w: 0.4, min: 0, text: 'For this practice, hold a cup of tea, or a small piece of food, like a raisin or a slice of fruit.' },
+      { w: 1, min: 0, text: 'Look at it as if for the first time. Its colour, its shape, the light on its surface.' },
+      { w: 1, min: 0, text: 'Feel it in your hands. The weight, the warmth or the coolness, the texture.' },
+      { w: 1, min: 0, text: 'Bring it close, and breathe in its smell. Notice what happens in your mouth, and in your body.' },
+      { w: 1.2, min: 0, text: 'Now take one small sip, or one small bite. Let it rest on the tongue for a moment, and notice every taste.' },
+      { w: 1, min: 0, text: 'Slowly chew, or swallow, following the sensations all the way down.' },
+      { w: 0.8, min: 5, text: 'Pause. Notice the aftertaste, and any wish for more.' },
+      { w: 1, min: 5, text: 'Think for a moment of everything that brought this to you. The sun, the rain, and the hands that grew it.' },
+      { w: 0.6, min: 0, text: 'Take this slowness with you, into the next moment.' },
     ],
   },
 
@@ -403,6 +506,201 @@ export const VARIANTS = [
     steps: [
       { w: 0.1, min: 0, text: 'Now, a time of silence.' },
       { w: 3, min: 0, text: '' },
+    ],
+  },
+
+  {
+    id: 'compassion',
+    cat: 'mind',
+    name: 'Self-compassion break',
+    blurb: 'For a hard moment. Name it, remember that everyone struggles, and offer yourself kindness, hand on heart.',
+    range: [2, 6],
+    def: 3,
+    steps: [
+      { w: 0.3, min: 0, settle: true, text: 'Sit comfortably, and take a slow breath.' },
+      { w: 1, min: 0, text: 'Bring to mind something that is hard for you right now. Something small, to start with. Notice how it feels in the body.' },
+      { w: 1, min: 0, text: 'Say to yourself, gently. This is a moment of struggle. This is hard.' },
+      { w: 1, min: 0, text: 'Struggle is part of being human. Others feel this too. I am not alone.' },
+      { w: 1.3, min: 0, text: 'Place a hand on your heart, or wherever feels soothing. Feel its warmth.', then: [{ after: 4, text: 'May I be kind to myself. May I give myself what I need.' }] },
+      { w: 1, min: 4, text: 'If it helps, ask yourself. What would I say to a good friend who felt this way? Let yourself hear those words.' },
+      { w: 1, min: 0, text: 'Rest here a moment, breathing, held by your own kindness.' },
+    ],
+  },
+  {
+    id: 'worry',
+    cat: 'mind',
+    name: 'Letting worries rest',
+    blurb: 'Name a worry, feel where it sits in the body, decide if there is one small step to take, then set it down for now.',
+    range: [3, 10],
+    def: 5,
+    steps: [
+      { w: 0.3, min: 0, settle: true, text: 'Sit comfortably, and let the breath slow down.' },
+      { w: 0.9, min: 0, text: 'Let one worry come to mind. Name it simply, in a few words.' },
+      { w: 1, min: 0, text: 'Where do you feel it in the body? Perhaps the chest, the stomach, or the throat. Breathe gently into that place.' },
+      { w: 1.3, min: 0, text: 'Ask yourself. Is there something I can do about this right now?',
+        then: [{ after: 6, text: 'If there is, choose one small step, and decide when you will take it. If there is not, this worry can be set down for now.' }] },
+      { w: 1, min: 0, text: 'Imagine placing the worry in a box, and closing the lid. It will be there if you need it. You do not have to hold it now.' },
+      { w: 0.9, min: 6, text: 'If another worry comes, notice it, name it, and place it in the box too.' },
+      { w: 1, min: 0, text: 'Come back to the breath. Feel the body, a little lighter, a little more spacious.' },
+    ],
+  },
+  {
+    id: 'mantra',
+    cat: 'mind',
+    name: 'Mantra',
+    blurb: 'Rest the mind on one soothing word, repeated silently. When thoughts pull you away, the word brings you back.',
+    range: [3, 20],
+    def: 8,
+    steps: [
+      { w: 0.3, min: 0, settle: true, text: 'Sit tall and comfortable, and let the eyes close.' },
+      { w: 0.6, min: 0, text: 'Choose a simple word to rest on. Calm. Peace. Or, one. Any word that feels soothing.' },
+      { w: 1.2, min: 0, text: 'Begin to repeat the word silently, slowly, perhaps once with each out-breath.' },
+      { w: 1.2, min: 0, text: 'Let the word become softer and quieter, until it is barely a whisper in the mind.' },
+      { w: 1, min: 8, text: 'When you notice you have drifted into thinking, there is no problem. Simply return to the word.' },
+      { w: 1.4, min: 0, text: 'Let the word repeat itself, without effort. Nothing else to do.' },
+      { w: 1.4, min: 12, text: 'If the word fades into stillness, let it. Rest in the quiet. When thoughts return, return to the word.' },
+    ],
+  },
+
+  // ============================== VISUALIZATION ===========================
+  {
+    id: 'safe-place',
+    cat: 'visual',
+    name: 'A calm place',
+    blurb: 'Picture a place where you feel completely safe, using every sense, and leave with a simple way to return to it.',
+    range: [3, 15],
+    def: 6,
+    steps: [
+      { w: 0.3, min: 0, settle: true, text: 'Sit or lie comfortably, and let the eyes close. Take a slow breath.' },
+      { w: 1, min: 0, text: 'Imagine a place where you feel completely safe and at ease. It might be real, or one you create now.' },
+      { w: 1, min: 0, text: 'Look around you. Notice the colours, the light, the shapes nearby and far away.' },
+      { w: 1, min: 0, text: 'Listen. What can you hear in this place? Perhaps water, or wind, or simply quiet.' },
+      { w: 1, min: 0, text: 'Feel the air on your skin. Is it warm, or cool? Notice what is beneath you.' },
+      { w: 0.8, min: 5, text: 'Breathe in, and notice the scent of this place.' },
+      { w: 1.2, min: 0, text: 'Here, nothing is needed from you. You are safe. Let the body soften even more.' },
+      { w: 0.8, min: 8, text: 'Gently press your thumb and first finger together. Whenever you do this later, you can return here in a moment.' },
+      { w: 1.4, min: 0, text: 'Rest here a while, simply enjoying this place.' },
+    ],
+  },
+  {
+    id: 'forest',
+    cat: 'visual',
+    name: 'Forest walk',
+    blurb: 'A slow, imagined walk through a quiet forest to a clear stream. Pairs well with the forest birds or stream sound.',
+    range: [5, 15],
+    def: 8,
+    steps: [
+      { w: 0.3, min: 0, settle: true, text: 'Find a comfortable position, and let the eyes close.' },
+      { w: 1, min: 0, text: 'Imagine you are standing at the edge of a quiet forest. The air is fresh, and cool.' },
+      { w: 1, min: 0, text: 'You begin to walk along a soft path. Feel the ground under your feet, springy with fallen leaves.' },
+      { w: 1, min: 0, text: 'Sunlight filters down through the branches, making patterns of light around you.' },
+      { w: 1, min: 0, text: 'Listen to the forest. Birds calling. Leaves moving in a gentle breeze.' },
+      { w: 0.8, min: 8, text: 'Breathe in the smell of the trees, of the earth, and of green, growing things.' },
+      { w: 1, min: 0, text: 'Ahead, you hear a stream. You walk to it, and watch the clear water flowing over smooth stones.' },
+      { w: 0.8, min: 10, text: 'Find a place to sit beside the water. Feel the steadiness of the earth beneath you.' },
+      { w: 1, min: 0, text: 'With each breath out, let a little more tension flow away with the stream.' },
+      { w: 1.4, min: 0, text: 'Rest here, in the quiet of the forest, for as long as you like.' },
+    ],
+  },
+  {
+    id: 'light',
+    cat: 'visual',
+    name: 'Light through the body',
+    blurb: 'Imagine a soft, warm light flowing from the top of the head down to the feet, relaxing everything it touches.',
+    range: [4, 12],
+    def: 6,
+    steps: [
+      { w: 0.3, min: 0, settle: true, text: 'Sit or lie comfortably, and let the eyes close.' },
+      { w: 1, min: 0, text: 'Imagine a soft, warm light just above your head. Choose any colour that feels soothing.' },
+      { w: 1, min: 0, text: 'The light slowly flows into the top of your head, warming and softening everything it touches.' },
+      { w: 1, min: 0, text: 'It flows down over the face, the eyes, and the jaw. Every muscle lets go.' },
+      { w: 1, min: 0, text: 'Down through the neck and shoulders, and along both arms, into the hands.' },
+      { w: 1, min: 0, text: 'It fills the chest, and the belly. With each breath, the light grows a little brighter.' },
+      { w: 1, min: 0, text: 'Down through the hips, the legs, and into the feet.' },
+      { w: 1, min: 8, text: 'Now the whole body is filled with warm light. Notice any place that still feels tight, and let the light gather there.' },
+      { w: 1.4, min: 0, text: 'Rest in this glow, calm and warm, from head to toe.' },
+    ],
+  },
+  {
+    id: 'day-ahead',
+    cat: 'visual',
+    name: 'See the day go well',
+    blurb: 'Picture the day ahead going calmly, meet one hard moment with patience in your mind first, and choose how you want to feel.',
+    tod: ['morning'],
+    range: [3, 8],
+    def: 4,
+    steps: [
+      { w: 0.3, min: 0, settle: true, text: 'Sit comfortably, and take a slow breath.' },
+      { w: 1, min: 0, text: 'Picture the day ahead of you. Not every detail, just its general shape.' },
+      { w: 1, min: 0, text: 'See yourself moving through it calmly, breathing steadily, unhurried.' },
+      { w: 1.2, min: 0, text: 'Choose one moment that might be hard. See yourself meeting it with patience, and handling it well.' },
+      { w: 1, min: 5, text: 'Now picture a moment of ease, or joy, later in the day. Let yourself feel it now.' },
+      { w: 1, min: 0, text: 'Ask yourself. How do I want to feel today? Choose one word.' },
+      { w: 0.8, min: 0, text: 'Carry that word with you, as you begin your day.' },
+    ],
+  },
+
+  // ================================ MOVEMENT ==============================
+  {
+    id: 'stretch',
+    cat: 'move',
+    name: 'Seated stretch',
+    blurb: 'Gentle neck, shoulder, back and side stretches in your chair, moving with the breath. Good for desk days.',
+    range: [2, 8],
+    def: 4,
+    eyesOpen: true,
+    steps: [
+      { w: 0.4, min: 0, text: 'Sit near the front of your chair, feet flat on the floor, back tall. Move gently, and never into pain.' },
+      { w: 1, min: 0, text: 'Breathe in, and lift the shoulders up towards the ears.', then: [{ after: 3, text: 'Breathe out, and let them drop. Twice more, at your own pace.' }] },
+      { w: 0.8, min: 0, text: 'Now roll the shoulders slowly backwards, in big, easy circles.' },
+      { w: 1.2, min: 0, text: 'Let the right ear move towards the right shoulder. Breathe into the left side of the neck.',
+        then: [{ after: 12, text: 'Slowly come back to the centre. Now the left ear towards the left shoulder.' }] },
+      { w: 0.8, min: 0, text: 'Lace your fingers, turn the palms out, and reach the arms forward. Let the upper back round.' },
+      { w: 1.2, min: 4, text: 'Reach both arms up overhead. Breathe in, and lengthen. Breathe out, and lean gently to the right.',
+        then: [{ after: 10, text: 'Back to the centre, and lean gently to the left.' }] },
+      { w: 1, min: 3, text: 'Hands on your knees. Breathe in, and lift the chest. Breathe out, and round the back. Keep moving slowly with the breath.' },
+      { w: 1.2, min: 5, text: 'Place your left hand on your right knee, and turn gently to the right. Breathe.',
+        then: [{ after: 12, text: 'Come back to the centre, and turn to the left.' }] },
+      { w: 0.8, min: 0, text: 'Now sit still, hands resting. Notice the warmth, and the space, in the body.' },
+    ],
+  },
+  {
+    id: 'shake',
+    cat: 'move',
+    name: 'Shake and settle',
+    blurb: 'Shake out the hands, arms and whole body, then come to stillness. A quick way to release built-up tension.',
+    range: [2, 5],
+    def: 3,
+    eyesOpen: true,
+    steps: [
+      { w: 0.4, min: 0, text: 'Stand up, if you can, with your feet hip-width apart, and the knees soft. Sitting works too.' },
+      { w: 1, min: 0, text: 'Begin to gently shake your hands, as if shaking off water.' },
+      { w: 1, min: 0, text: 'Let the shaking spread up into the arms and shoulders. Loose, and easy.' },
+      { w: 1.2, min: 0, text: 'Add a gentle bounce in the knees, so the whole body shakes. Let the breath be free.' },
+      { w: 1, min: 3, text: 'Shake out the legs, one at a time. Then let the whole body shake together again.' },
+      { w: 1, min: 0, text: 'Now, slowly, let the shaking get smaller, and smaller, until you are completely still.' },
+      { w: 1.2, min: 0, text: 'Stand quietly. Feel the tingling, the warmth, the energy moving through the body.' },
+      { w: 0.6, min: 0, text: 'Take a slow breath in, and a long breath out.' },
+    ],
+  },
+  {
+    id: 'walking',
+    cat: 'move',
+    name: 'Mindful walking',
+    blurb: 'Walk slowly, indoors or out, feeling each step. Eyes open; keep the phone in a pocket and listen.',
+    range: [3, 20],
+    def: 10,
+    eyesOpen: true,
+    steps: [
+      { w: 0.4, min: 0, text: 'Find a place where you can walk slowly, back and forth, or along a path. Keep your eyes open, and your gaze soft.' },
+      { w: 0.6, min: 0, text: 'Stand still for a moment. Feel the weight of your body through the feet.' },
+      { w: 1.2, min: 0, text: 'Begin to walk, slower than usual. Notice each foot lifting, moving, and placing.' },
+      { w: 1.2, min: 0, text: 'Feel the heel touch the ground, then the sole, then the toes.' },
+      { w: 1, min: 6, text: 'If it helps, say silently. Lifting. Moving. Placing.' },
+      { w: 1.2, min: 0, text: 'When the mind wanders, notice where it went, and come back to the feeling of the feet.' },
+      { w: 1.2, min: 10, text: 'Now widen your attention. The movement of the arms. The air on your skin. The sounds around you.' },
+      { w: 1, min: 10, text: 'Notice the colours and shapes around you, as if you have never seen them before.' },
+      { w: 0.8, min: 0, text: 'Gradually come to a stop. Stand still, and feel the whole body, alive and steady.' },
     ],
   },
 
@@ -576,8 +874,10 @@ export const VARIANT_BY_ID = Object.fromEntries(VARIANTS.map((v) => [v.id, v]));
 // "Surprise me": a block that plays a different practice of its type each
 // day. These are not practices themselves; the engine swaps in a real one
 // (see pickDaily in engine.js). One-minute-only and silent practices are left out.
-const SURPRISE_NAMES = { breath: 'Surprise breathing', body: 'Surprise body scan', sound: 'Surprise sounds', mind: 'Surprise mindfulness', affirm: 'Surprise affirmations' };
-const SURPRISE_SKIP = new Set(['pause1', 'silent']);
+const SURPRISE_NAMES = { breath: 'Surprise breathing', body: 'Surprise body scan', sound: 'Surprise sounds', mind: 'Surprise mindfulness', visual: 'Surprise visualization', move: 'Surprise movement', affirm: 'Surprise affirmations' };
+// left out: one-minute-only and silent practices, ones that need props or space
+// (savouring, walking), and Drift to sleep, which only makes sense at the very end
+const SURPRISE_SKIP = new Set(['pause1', 'silent', 'savour', 'walking', 'sleep-down']);
 export const surprisePool = (cat) => VARIANTS.filter((v) => v.cat === cat && !SURPRISE_SKIP.has(v.id));
 export const SURPRISE = Object.fromEntries(CATEGORY_ORDER.map((cat) => {
   const pool = surprisePool(cat);
@@ -620,11 +920,11 @@ export const PRESETS = [
     id: 'p-sleep',
     tod: ['evening'],
     name: 'Before sleep',
-    note: 'Long exhales, progressive relaxation, a full body scan.',
+    note: 'Long exhales, progressive relaxation, then drift off. Ends without a bell.',
     blocks: [
       { v: 'calm46', min: 3 },
       { v: 'pmr', min: 6 },
-      { v: 'scan-full', min: 11 },
+      { v: 'sleep-down', min: 11 },
     ],
   },
   {
@@ -637,6 +937,24 @@ export const PRESETS = [
       { v: 'scan-quick', min: 2 },
       { v: 'breath-aware', min: 3 },
       { v: 'aff-morning', min: 3 },
+    ],
+  },
+  {
+    id: 'p-desk',
+    name: 'Desk reset',
+    note: 'Loosen the body, sigh out the tension, then steady the mind.',
+    blocks: [
+      { v: 'stretch', min: 3 },
+      { v: 'sigh', min: 1 },
+      { v: 'counting', min: 3 },
+    ],
+  },
+  {
+    id: 'p-rest',
+    name: 'Deep rest',
+    note: 'Yoga nidra: twenty minutes of lying-down rest that restores energy.',
+    blocks: [
+      { v: 'nidra', min: 20 },
     ],
   },
   {
