@@ -257,6 +257,16 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .variant + .variant { border-top: 1px solid var(--line); }
 .variant p { font-size: 0.9rem; color: var(--pine-2); max-width: 60ch; }
 .variant .range { font-size: 0.8rem; color: var(--lichen); }
+/* time-of-day tags: dawn, daylight, dusk */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.tod-tags { display: inline-flex; gap: 4px; margin-left: 8px; vertical-align: 2px; }
+.tod {
+  font: 600 0.68rem/1 var(--sans); letter-spacing: 0.01em;
+  padding: 4px 8px; border-radius: 999px; white-space: nowrap;
+}
+.tod-morning { background: #F3E4C4; color: #6E4F12; }
+.tod-day { background: #D9E8EE; color: #234C5E; }
+.tod-evening { background: #E2DCEC; color: #463863; }
 .variant .btn { margin-top: 2px; }
 
 .bar-bottom {

@@ -87,6 +87,7 @@ export const VARIANTS = [
   },
   {
     id: '478',
+    tod: ['evening'],
     cat: 'breath',
     name: '4-7-8 relaxing breath',
     blurb: 'In for 4, hold for 7, slowly out through the mouth for 8. Calming before sleep. If you feel lightheaded, breathe normally.',
@@ -139,9 +140,10 @@ export const VARIANTS = [
     pattern: [
       { p: 'in', s: 2.5, say: 'Breathe in', n: 0 },
       { p: 'in2', s: 1.5, say: 'And a little more', n: 0 },
-      { p: 'out', s: 6, say: 'Long sigh out', n: 0 },
-      { p: 'rest', s: 2, n: 0 },
+      { p: 'out', s: 8, say: 'Long sigh out', n: 0 },
     ],
+    // an unusual rhythm, so the short cues are spoken every round, not just the first
+    cueEvery: true,
     outro: 'Now breathe normally. Notice the shoulders, a little lower than before.',
   },
   {
@@ -469,6 +471,7 @@ export const VARIANTS = [
   },
   {
     id: 'aff-confidence',
+    tod: ['morning', 'day'],
     cat: 'affirm',
     name: 'Steady confidence',
     blurb: 'Quiet self-trust before a hard conversation, a presentation or a big day.',
@@ -514,6 +517,7 @@ export const VARIANTS = [
   },
   {
     id: 'aff-morning',
+    tod: ['morning'],
     cat: 'affirm',
     name: 'Morning intention',
     blurb: 'Set the tone for the day ahead: patience, focus and an open mind.',
@@ -535,6 +539,7 @@ export const VARIANTS = [
   },
   {
     id: 'aff-sleep',
+    tod: ['evening'],
     cat: 'affirm',
     name: 'Letting the day go',
     blurb: 'Soft, slow phrases for the end of the day. Good to finish a bedtime session.',
@@ -557,6 +562,15 @@ export const VARIANTS = [
   },
 ];
 
+// Times of day. A practice tagged with some of these suits only those times
+// (no tag: any time). Surprise blocks pick from what suits the hour.
+export const TIME_OF_DAY = { morning: 'Morning', day: 'Daytime', evening: 'Evening' };
+export function partOfDay(date = new Date()) {
+  const h = date.getHours();
+  return h >= 4 && h < 12 ? 'morning' : h >= 12 && h < 17 ? 'day' : 'evening';
+}
+export const suitsTime = (v, part) => !v.tod || v.tod.includes(part);
+
 export const VARIANT_BY_ID = Object.fromEntries(VARIANTS.map((v) => [v.id, v]));
 
 // "Surprise me": a block that plays a different practice of its type each
@@ -571,7 +585,7 @@ export const SURPRISE = Object.fromEntries(CATEGORY_ORDER.map((cat) => {
   const hi = Math.max(...pool.map((v) => v.range[1]));
   const v = {
     id: `any:${cat}`, cat, surprise: true, name: SURPRISE_NAMES[cat],
-    blurb: `A different ${CATEGORIES[cat].name.toLowerCase()} practice each day, chosen for you.`,
+    blurb: `A different ${CATEGORIES[cat].name.toLowerCase()} practice each day, chosen to suit the time of day.`,
     range: [lo, hi], def: Math.max(lo, Math.min(hi, cat === 'breath' ? 3 : 5)),
   };
   VARIANT_BY_ID[v.id] = v;
@@ -582,6 +596,7 @@ export const SURPRISE = Object.fromEntries(CATEGORY_ORDER.map((cat) => {
 export const PRESETS = [
   {
     id: 'p-morning',
+    tod: ['morning'],
     name: 'Morning clarity',
     note: 'Wake up the breath, check in with the body, settle the mind.',
     blocks: [
@@ -592,6 +607,7 @@ export const PRESETS = [
   },
   {
     id: 'p-unwind',
+    tod: ['evening'],
     name: 'Unwind after work',
     note: 'Release the day: slow breathing, body scan, then listening.',
     blocks: [
@@ -602,6 +618,7 @@ export const PRESETS = [
   },
   {
     id: 'p-sleep',
+    tod: ['evening'],
     name: 'Before sleep',
     note: 'Long exhales, progressive relaxation, a full body scan.',
     blocks: [
@@ -612,6 +629,7 @@ export const PRESETS = [
   },
   {
     id: 'p-kind-morning',
+    tod: ['morning'],
     name: 'Kind morning',
     note: 'Wake the breath, check in with the body, set an intention.',
     blocks: [

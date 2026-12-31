@@ -6,7 +6,7 @@
 // - breathing is counted aloud ("Breathe in, two, three, four"), one cue
 //   per change, no extra tones while the voice is counting;
 // - one closing for the whole session, with room to come back slowly.
-import { VARIANT_BY_ID, REMINDERS, surprisePool } from './content.js';
+import { VARIANT_BY_ID, REMINDERS, surprisePool, partOfDay, suitsTime } from './content.js';
 
 const CLOSING_SHORT = 'Gently, come back.';
 const CLOSING_MID = 'Take this calm with you. When you are ready, gently open your eyes.';
@@ -130,9 +130,9 @@ function order(e) {
 // Exactly one sound per phase change: the spoken phase word (plus counts)
 // in the first rounds, then a single soft ping at every change.
 // ---------------------------------------------------------------------------
-// A "Surprise" block becomes a real practice of its type: the same one all
-// day, a different one the next day. Practices that suit the block's length
-// are preferred.
+// A "Surprise" block becomes a real practice of its type that suits the time
+// of day: the same one all morning (or afternoon, or evening), a different one
+// the next day. Practices that suit the block's length are preferred.
 export function pickDaily(b, i = 0, date = new Date()) {
   const v = VARIANT_BY_ID[b.v];
   if (!v || !v.surprise) return v;
@@ -141,9 +141,12 @@ export function pickDaily(b, i = 0, date = new Date()) {
   const fits = isRounds(b)
     ? pool.filter((p) => p.pattern && maxRounds(p) >= b.rounds)
     : pool.filter((p) => p.range[0] <= b.min && b.min <= p.range[1]);
-  const list = fits.length ? fits : pool;
+  // and only what suits the time of day (no bedtime phrases in the morning)
+  const part = partOfDay(date);
+  const timely = (l) => l.filter((p) => suitsTime(p, part));
+  const list = [timely(fits), fits, timely(pool), pool].find((l) => l.length);
   const day = `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
-  return list[parseInt(lineId(`${day}:${v.cat}:${i}`), 16) % list.length];
+  return list[parseInt(lineId(`${day}:${part}:${v.cat}:${i}`), 16) % list.length];
 }
 
 // Breathing set by rounds rather than minutes.
@@ -176,7 +179,7 @@ function breathingEvents(v, avail, { rate, mode, short, rounds }) {
   let at = introLen;
   const stopBy = avail - outroLen;
   let cycle = 0;
-  const counted = mode === 'ping' ? 0 : mode === 'count' ? Infinity : COUNTED_ROUNDS;
+  const counted = mode === 'ping' ? 0 : mode === 'count' || v.cueEvery ? Infinity : COUNTED_ROUNDS;
   const emit = (ph, idx) => {
     const voiced = cycle < counted;
     if (idx === 0 && cycle === counted && cycle > 0) ev.push({ at: at + 0.1, type: 'caption', text: PING_CAPTION });

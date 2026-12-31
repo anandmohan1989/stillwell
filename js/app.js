@@ -1,4 +1,4 @@
-import { CATEGORIES, CATEGORY_ORDER, VARIANTS, VARIANT_BY_ID, PRESETS, QUICK, SURPRISE } from './content.js';
+import { CATEGORIES, CATEGORY_ORDER, VARIANTS, VARIANT_BY_ID, PRESETS, QUICK, SURPRISE, TIME_OF_DAY } from './content.js';
 import { buildTimeline, totalMinutes, suggestBlocks, fitBlocks, clamp, setSpeechLengths, VOICE_SAMPLE, isRounds, roundsMinutes, maxRounds, cycleSec, pickDaily, canRounds } from './engine.js';
 import * as A from './audio.js';
 
@@ -187,13 +187,19 @@ function renderToday() {
   `;
 }
 
+// Small tags for practices and sessions that suit a time of day.
+function todTags(tod) {
+  if (!tod || !tod.length) return '';
+  return `<span class="sr-only">, suits </span><span class="tod-tags">${tod.map((t) => `<span class="tod tod-${t}">${TIME_OF_DAY[t]}</span>`).join('<span class="sr-only"> or </span>')}</span>`;
+}
+
 function routineRow(r, { manage = false } = {}) {
   const total = totalMinutes(r.blocks);
   const meta = r.builtIn && r.note ? r.note : `${fmtMin(total)}, ${plural(r.blocks.length, 'practice')}`;
   return `
     <div class="routine">
       <div>
-        <h3>${esc(r.name)}</h3>
+        <h3>${esc(r.name)}${todTags(r.tod)}</h3>
         <p class="meta">${r.builtIn ? `${fmtMin(total)}. ` : ''}${esc(meta)}</p>
       </div>
       <div class="actions">
@@ -341,12 +347,12 @@ function blockRow(b, i) {
           <button data-action="inc" data-i="${i}" ${b.min >= hi ? 'disabled' : ''} aria-label="One minute more">+</button>
         </div>`;
   const sub = v.surprise
-    ? (byRounds ? `A different one each day, about ${fmtMin(b.min)} today` : 'A different one each day')
+    ? (byRounds ? `Suits the time of day, about ${fmtMin(b.min)} now` : 'A different one each day, to suit the time of day')
     : byRounds ? `${CATEGORIES[v.cat].name}, about ${fmtMin(b.min)}` : CATEGORIES[v.cat].name;
   return `
     <div class="block-row">
       <span class="dot ${v.cat}"></span>
-      <div><div class="name">${esc(v.name)}</div><div class="cat">${sub}</div></div>
+      <div><div class="name">${esc(v.name)}${todTags(v.tod)}</div><div class="cat">${sub}</div></div>
       <div class="tools">
         ${unit}
         ${stepper}
@@ -363,7 +369,7 @@ function variantRow(v) {
   return `
     <div class="variant">
       <div>
-        <h3>${esc(v.name)}</h3>
+        <h3>${esc(v.name)}${todTags(v.tod)}</h3>
         <p>${esc(v.blurb)}</p>
         <span class="range">${range}</span>
       </div>
@@ -780,7 +786,7 @@ function prestart(routine) {
       <p class="muted">${fmtMin(total)}, ${plural(routine.blocks.length, 'practice')}</p>
       <div style="margin-top:14px">${stripHTML(routine.blocks, { cls: 'tall' })}</div>
       <div class="stack">
-        ${routine.blocks.map((b, i) => { const v = VARIANT_BY_ID[b.v]; const name = v.surprise ? `${v.name}: today, ${pickDaily(b, i).name}` : v.name; return `<div class="row"><span class="dot ${v.cat}"></span><span style="flex:1">${esc(name)}</span><span class="muted small">${blockLen(b)}</span></div>`; }).join('')}
+        ${routine.blocks.map((b, i) => { const v = VARIANT_BY_ID[b.v]; const name = v.surprise ? `${v.name}: now, ${pickDaily(b, i).name}` : v.name; return `<div class="row"><span class="dot ${v.cat}"></span><span style="flex:1">${esc(name)}</span><span class="muted small">${blockLen(b)}</span></div>`; }).join('')}
       </div>
       <div class="stack" style="margin-top:22px">
         ${A.naturalVoices().length ? `<div class="field"><label class="lbl" for="ps-voice">Voice</label><select id="ps-voice" class="input" data-bg="voice">${soundSelect('voice', snd.voice)}</select></div>` : ''}
@@ -801,7 +807,7 @@ function prestart(routine) {
 // Player
 // ===========================================================================
 // keep in step with VERSION in sw.js
-const APP_VERSION = 9;
+const APP_VERSION = 10;
 const P = { on: false };
 let updateReady = false;
 const playerEl = $('#player');
