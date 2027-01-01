@@ -17,7 +17,7 @@ Then open http://localhost:8765. Opening `index.html` directly as a file won't w
 | Practice type | Variants |
 |---|---|
 | Breathing | Box (4-4-4-4), 4-7-8, coherent (5.5/5.5), long exhale (4-6), physiological sigh (no rest between rounds), alternate nostril, humming bee breath |
-| Body scan | Full body scan (5–30 min), quick check-in (1–5 min), tense and release, yoga nidra (10–30 min, brisk body tour then long rest), drift to sleep (ends with no closing words and no bell; the music fades over 40 s) |
+| Body scan | Fixed lengths, each with its own script (longer means more detail, not longer silences): full body scan (5, 10, 15 or 20 min), quick check-in (1, 3 or 5 min), tense and release (5, 10 or 15 min), yoga nidra (10–30 min, brisk body tour then long rest), drift to sleep (ends with no closing words and no bell; the music fades over 40 s) |
 | Sounds & senses | Sounds around you, quick listening, 5-4-3-2-1 grounding, savouring (tea or food) |
 | Mindfulness | One-minute pause, mindful breathing (2–30 min), breath counting, thoughts as clouds, open awareness, loving-kindness, S.T.O.P., self-compassion break, letting worries rest, mantra, silent sitting |
 | Visualization | A calm place, forest walk, light through the body, see the day go well (morning) |

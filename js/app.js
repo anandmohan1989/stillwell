@@ -1,5 +1,5 @@
 import { CATEGORIES, CATEGORY_ORDER, VARIANTS, VARIANT_BY_ID, PRESETS, QUICK, SURPRISE, TIME_OF_DAY, partOfDay } from './content.js';
-import { buildTimeline, totalMinutes, suggestBlocks, fitBlocks, clamp, setSpeechLengths, VOICE_SAMPLE, isRounds, roundsMinutes, maxRounds, cycleSec, pickDaily, canRounds } from './engine.js';
+import { buildTimeline, totalMinutes, suggestBlocks, fitBlocks, clamp, setSpeechLengths, VOICE_SAMPLE, isRounds, roundsMinutes, maxRounds, cycleSec, pickDaily, canRounds, snapLength, stepLength } from './engine.js';
 import * as A from './audio.js';
 
 // ===========================================================================
@@ -447,7 +447,11 @@ function blockRow(b, i) {
         <button data-action="unit" data-u="rounds" data-i="${i}" aria-pressed="${byRounds}">Rounds</button>
       </div>`
     : '';
-  const stepper = byRounds
+  const stepper = v.lengths && !byRounds
+    ? `<div class="unit-seg lengths" role="group" aria-label="Length of ${esc(v.name)}">
+        ${v.lengths.map((l) => `<button data-action="len" data-l="${l}" data-i="${i}" aria-pressed="${b.min === l}">${l} min</button>`).join('')}
+      </div>`
+    : byRounds
     ? `<div class="stepper" role="group" aria-label="Rounds of ${esc(v.name)}">
           <button data-action="dec" data-i="${i}" ${b.rounds <= 1 ? 'disabled' : ''} aria-label="One round less">&minus;</button>
           <output>${plural(b.rounds, 'round')}</output>
@@ -476,7 +480,8 @@ function blockRow(b, i) {
 
 function variantRow(v) {
   const [lo, hi] = v.range;
-  const range = lo === hi ? `${lo} min` : `${lo} to ${hi} min`;
+  const range = v.lengths ? `${v.lengths.slice(0, -1).join(', ')} or ${v.lengths[v.lengths.length - 1]} min`
+    : lo === hi ? `${lo} min` : `${lo} to ${hi} min`;
   return `
     <div class="variant">
       <div>
@@ -495,7 +500,9 @@ function addVariant(id) {
   const v = VARIANT_BY_ID[id];
   const [lo, hi] = v.range;
   const left = draft.target - totalMinutes(draft.blocks);
-  const min = left >= lo && left < v.def ? left : v.def;
+  let min = left >= lo && left < v.def ? left : v.def;
+  // fixed lengths: the longest that fits what is left, else the usual one
+  if (v.lengths) min = [...v.lengths].reverse().find((l) => l <= left && l <= v.def) ?? v.def;
   draft.blocks.push({ v: id, min: clamp(min, lo, hi) });
   toast(`Added ${v.name}, ${min} min`);
   renderBuild();
@@ -1022,7 +1029,7 @@ function prestart(routine) {
 // Player
 // ===========================================================================
 // keep in step with VERSION in sw.js
-const APP_VERSION = 16;
+const APP_VERSION = 17;
 const P = { on: false };
 let updateReady = false;
 const playerEl = $('#player');
@@ -1331,7 +1338,14 @@ document.addEventListener('click', (e) => {
       if (isRounds(b)) {
         b.rounds = clamp(b.rounds + (a === 'inc' ? 1 : -1), 1, maxRounds(v));
         b.min = roundsMinutes(pickDaily(b, i), b.rounds, settings.rate); // Surprise: today's pick
-      } else b.min = clamp(b.min + (a === 'inc' ? 1 : -1), lo, hi);
+      } else if (v.lengths) b.min = stepLength(v, snapLength(v, b.min), a === 'inc' ? 1 : -1);
+      else b.min = clamp(b.min + (a === 'inc' ? 1 : -1), lo, hi);
+      renderBuild();
+      break;
+    }
+    case 'len': {
+      // practices with fixed lengths (body scans): 1, 3 or 5 min and so on
+      draft.blocks[i].min = Number(el.dataset.l);
       renderBuild();
       break;
     }

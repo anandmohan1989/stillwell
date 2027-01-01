@@ -231,8 +231,21 @@ function phaseLabel(p) {
 // ---------------------------------------------------------------------------
 // Guided practices: steps share the time by weight, silence grows with it.
 // ---------------------------------------------------------------------------
+// Practices with fixed lengths: the script for the longest length that fits.
+export const levelOf = (v, minutes) => (v.lengths ? [...v.lengths].reverse().find((l) => l <= minutes) ?? v.lengths[0] : minutes);
+// nearest allowed length, and the next one up or down, for Build
+export function snapLength(v, min) {
+  if (!v.lengths) return min;
+  return v.lengths.reduce((a, l) => (Math.abs(l - min) < Math.abs(a - min) ? l : a), v.lengths[0]);
+}
+export function stepLength(v, min, dir) {
+  const L = dir > 0 ? v.lengths.find((l) => l > min) : [...v.lengths].reverse().find((l) => l < min);
+  return L ?? min;
+}
+
 function scriptedEvents(v, avail, minutes, { rate, first }) {
-  let steps = v.steps.filter((s) => (s.min || 0) <= minutes && (first || !s.settle));
+  const level = levelOf(v, minutes);
+  let steps = v.steps.filter((s) => (s.min || 0) <= level && (s.max == null || level <= s.max) && (first || !s.settle));
   const thenLen = (s) => (s.then || []).reduce((a, f) => a + f.after + estSpeech(f.text, rate), 0);
   const lenOf = (s) => estSpeech(s.text, rate) + thenLen(s) + 1;
   const minQuiet = v.minQuiet ?? (v.cat === 'affirm' ? 8 : 0);
@@ -308,10 +321,10 @@ export function suggestBlocks(targetMin) {
   if (t === 2) return [{ v: 'sigh', min: 1 }, { v: 'listen-quick', min: 1 }];
   if (t === 3) return [{ v: 'sigh', min: 1 }, { v: 'breath-aware', min: 2 }];
   if (t <= 9) {
-    // breathe, check in with the body, then listen: always exactly t minutes
-    const box = t >= 6 ? 2 : 1;
-    const listen = t >= 8 ? 3 : t >= 5 ? 2 : 1;
-    return [{ v: 'box', min: box }, { v: 'scan-quick', min: t - box - listen }, { v: 'listen-quick', min: listen }];
+    // breathe, check in with the body (1, 3 or 5 min), then listen: exactly t minutes
+    const scan = t >= 8 ? 5 : t >= 5 ? 3 : 1;
+    const listen = t - scan >= 4 ? 2 : 1;
+    return [{ v: 'box', min: t - scan - listen }, { v: 'scan-quick', min: scan }, { v: 'listen-quick', min: listen }];
   }
   const breath = Math.max(2, Math.round(targetMin * 0.15));
   const sound = Math.max(2, Math.round(targetMin * 0.2));
@@ -319,7 +332,7 @@ export function suggestBlocks(targetMin) {
   const mind = Math.max(2, targetMin - breath - sound - body);
   const mix = [
     { v: targetMin >= 15 ? 'coherent' : 'calm46', min: breath },
-    { v: 'scan-full', min: Math.max(5, body) },
+    { v: 'scan-full', min: [...VARIANT_BY_ID['scan-full'].lengths].reverse().find((l) => l <= Math.max(5, body)) },
     { v: 'sounds', min: sound },
     { v: 'breath-aware', min: mind },
   ].map((b) => ({ ...b, min: Math.min(b.min, VARIANT_BY_ID[b.v].range[1]) }));
@@ -334,31 +347,38 @@ export function fitBlocks(blocks, targetMin) {
   const cur = totalMinutes(blocks);
   if (cur === targetMin) return blocks;
   // practices set by rounds keep their length; the others share what is left
-  const fixed = blocks.filter(isRounds).reduce((a, b) => a + b.min, 0);
+  const isFixed = (b) => isRounds(b) || !!VARIANT_BY_ID[b.v].lengths;
+  const fixed = blocks.filter(isFixed).reduce((a, b) => a + b.min, 0);
   const flexCur = cur - fixed;
   const flexTarget = Math.max(0, targetMin - fixed);
   const out = blocks.map((b) => {
-    if (isRounds(b) || flexCur <= 0) return { ...b };
+    if (isFixed(b) || flexCur <= 0) return { ...b };
     const [lo, hi] = VARIANT_BY_ID[b.v].range;
     return { ...b, min: clamp(Math.round((b.min * flexTarget) / flexCur), lo, hi) };
   });
   // nudge one minute at a time until we hit the target (or can't)
   let diff = Math.round(targetMin - totalMinutes(out));
   let guard = 200;
+  // (fixed-length practices move a whole length, and only when nothing else can)
+  const nextMin = (b, step) => {
+    const v = VARIANT_BY_ID[b.v];
+    if (v.lengths) return stepLength(v, b.min, step);
+    return b.min + step;
+  };
   while (diff !== 0 && guard--) {
     const step = Math.sign(diff);
-    const idx = out
-      .map((b, i) => i)
-      .sort((a, b) => (step > 0 ? out[a].min - out[b].min : out[b].min - out[a].min))
-      .find((i) => {
-        if (isRounds(out[i])) return false;
-        const [lo, hi] = VARIANT_BY_ID[out[i].v].range;
-        const n = out[i].min + step;
-        return n >= lo && n <= hi;
-      });
+    const ok = (i) => {
+      if (isRounds(out[i])) return false;
+      const [lo, hi] = VARIANT_BY_ID[out[i].v].range;
+      const n = nextMin(out[i], step);
+      return n !== out[i].min && n >= lo && n <= hi && Math.abs(n - out[i].min) <= Math.abs(diff);
+    };
+    const order = out.map((b, i) => i).sort((a, b) => (step > 0 ? out[a].min - out[b].min : out[b].min - out[a].min));
+    const idx = order.find((i) => ok(i) && !VARIANT_BY_ID[out[i].v].lengths) ?? order.find(ok);
     if (idx === undefined) break;
-    out[idx].min += step;
-    diff -= step;
+    const n = nextMin(out[idx], step);
+    diff -= n - out[idx].min;
+    out[idx].min = n;
   }
   return out;
 }
