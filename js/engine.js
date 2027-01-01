@@ -25,8 +25,8 @@ const CHECKS = [
 ];
 export const COUNT_WORDS = ['two', 'three', 'four', 'five', 'six', 'seven', 'eight'];
 const BREATH_SHORT_OUTRO = 'Now breathe naturally.';
-const PING_CAPTION = 'Keep going with the pings, following the circle.';
-const COUNTED_ROUNDS = 1; // for 'count-then-ping': count the first round only
+const WORDS_CAPTION = 'Keep going, following the voice and the circle.';
+const COUNTED_ROUNDS = 1; // for 'count-then-words': count the first round only
 export const VOICE_SAMPLE = 'Take a slow breath in. And let it go.';
 
 // When a recorded voice is in use, the real length of each clip is known;
@@ -49,7 +49,8 @@ export function estSpeech(text, rate = 0.85) {
 
 // Older settings names for the breathing cues.
 export function cueMode(v) {
-  return { voice: 'count', 'voice-then-tone': 'count-then-ping', tone: 'ping', quiet: 'ping', 'count-then-quiet': 'count-then-ping' }[v] || v || 'count-then-ping';
+  // no pings any more: every older setting becomes 'count, then words'
+  return v === 'count' || v === 'voice' ? 'count' : 'count-then-words';
 }
 
 // The closing fits how the last practice ends: Drift to sleep simply fades
@@ -66,7 +67,7 @@ function closingFor(totalSec, rate, last = {}) {
 
 /**
  * @param blocks [{ v, min }]
- * @param opts { rate, breathCues: 'count-then-ping' | 'count' | 'ping', intervalMin }
+ * @param opts { rate, breathCues: 'count-then-words' | 'count', intervalMin }
  * @returns { total, blocks: [{ start, end, v, cat, name }], events: [...] }
  *   event: { at, type: 'speak'|'bell'|'phase'|'block'|'caption', ... }
  */
@@ -135,8 +136,9 @@ function order(e) {
 
 // ---------------------------------------------------------------------------
 // Breathing: intro, counted rounds, then the outro.
-// Exactly one sound per phase change: the spoken phase word (plus counts)
-// in the first rounds, then a single soft ping at every change.
+// Exactly one sound per phase change, no pings: the phase word plus counts
+// in the first round ("Breathe in, two, three, four"), then only the phase
+// word ("Breathe in", "Hold", "Breathe out") at every change.
 // ---------------------------------------------------------------------------
 // A "Surprise" block becomes a real practice of its type that suits the time
 // of day: the same one all morning (or afternoon, or evening), a different one
@@ -187,12 +189,12 @@ function breathingEvents(v, avail, { rate, mode, short, rounds }) {
   let at = introLen;
   const stopBy = avail - outroLen;
   let cycle = 0;
-  const counted = mode === 'ping' ? 0 : mode === 'count' || v.cueEvery ? Infinity : COUNTED_ROUNDS;
+  const counted = mode === 'count' || v.cueEvery ? Infinity : COUNTED_ROUNDS;
   const emit = (ph, idx) => {
     const voiced = cycle < counted;
-    if (idx === 0 && cycle === counted && cycle > 0) ev.push({ at: at + 0.1, type: 'caption', text: PING_CAPTION });
-    const toneIt = true; // a ping at every change, in every round
-    ev.push({ at, type: 'phase', p: ph.p, s: ph.s, label: ph.label || phaseLabel(ph.p), tone: toneIt, cycle, n: ph.n || 0 });
+    if (idx === 0 && cycle === counted && cycle > 0) ev.push({ at: at + 0.1, type: 'caption', text: WORDS_CAPTION });
+    ev.push({ at, type: 'phase', p: ph.p, s: ph.s, label: ph.label || phaseLabel(ph.p), cycle, of: rounds || 0, n: ph.n || 0 });
+    if (!voiced && ph.say) ev.push({ at: at + 0.02, type: 'speak', text: ph.say, cue: true });
     if (voiced && ph.say) {
       ev.push({ at: at + 0.02, type: 'speak', text: ph.say, cue: true });
       const n = ph.n || 0;

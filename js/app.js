@@ -13,8 +13,8 @@ const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 
 const DEFAULT_SETTINGS = {
   voiceURI: null, rate: 0.85, voiceVol: 1, bellVol: 0.8, ambVol: 0.4, natureVol: 0.6,
-  breathCues: 'count-then-ping', intervalMin: 0, music: 'pads', nature: 'birds', keepAwake: true,
-  reminderTime: '07:00', reminderMin: 15, voiceV: 2, flowV: 5,
+  breathCues: 'count-then-words', intervalMin: 0, music: 'pads', nature: 'birds', keepAwake: true,
+  reminderTime: '07:00', reminderMin: 15, voiceV: 2, flowV: 6,
 };
 let settings = { ...DEFAULT_SETTINGS, ...load(KEYS.settings, {}) };
 // v2 adds recorded natural voices: move everyone onto them once.
@@ -25,10 +25,10 @@ if (!(settings.flowV >= 3)) {
   settings = { ...settings, music: 'pads', nature, flowV: 3 };
   delete settings.ambience;
 }
-// v4: count the first round, then a soft ping at each change
-if (settings.flowV < 4) settings = { ...settings, breathCues: 'count-then-ping', flowV: 4 };
 // v5: forest birds as the nature sound for everyone (can be turned off in Settings)
 if (settings.flowV < 5) settings = { ...settings, nature: 'birds', flowV: 5 };
+// v6: no pings; count the first round, then say the phase word at each change
+if (settings.flowV < 6) settings = { ...settings, breathCues: settings.breathCues === 'count' ? 'count' : 'count-then-words', flowV: 6 };
 save(KEYS.settings, settings);
 const bgOf = (o) => ({ music: o.music, nature: o.nature });
 let routines = load(KEYS.routines, []);
@@ -773,7 +773,7 @@ function renderSettings() {
     <h2>Sound</h2>
     <div class="group">
       <div class="setting">
-        <div class="spread"><label class="lbl" for="s-bv">Bell and ping volume</label><button class="btn ghost sm" data-action="test-bell">Ring</button></div>
+        <div class="spread"><label class="lbl" for="s-bv">Bell volume</label><button class="btn ghost sm" data-action="test-bell">Ring</button></div>
         <input id="s-bv" type="range" min="0" max="1" step="0.05" value="${settings.bellVol}" data-k="bellVol">
       </div>
       <div class="setting">
@@ -800,9 +800,8 @@ function renderSettings() {
     <div class="group">
       <div class="setting">
         <span class="lbl">Breathing cues</span>
-        ${segBtns('breathCues', [['count-then-ping', 'Count, then pings'], ['count', 'Count every breath'], ['ping', 'Pings only']])}
-        <p>A ping marks every change: in, hold, out, hold. "Count, then pings" also counts the first round aloud ("Breathe in, two, three, four"). The bell volume sets how loud the pings are.</p>
-        <div><button class="btn quiet sm" data-action="test-ping">Play a ping</button></div>
+        ${segBtns('breathCues', [['count-then-words', 'Count, then words'], ['count', 'Count every breath']])}
+        <p>"Count, then words" counts the first round aloud ("Breathe in, two, three, four"), then says only "Breathe in", "Hold" or "Breathe out" at each change. The count and round always show on screen.</p>
       </div>
       <div class="setting">
         <label class="lbl" for="s-iv">Interval bell</label>
@@ -1028,7 +1027,7 @@ function prestart(routine) {
 // Player
 // ===========================================================================
 // keep in step with VERSION in sw.js
-const APP_VERSION = 14;
+const APP_VERSION = 15;
 const P = { on: false };
 let updateReady = false;
 const playerEl = $('#player');
@@ -1050,7 +1049,7 @@ function startSession(routine, { bg = bgOf(settings), voice = null } = {}) {
       <div class="orb-wrap idle" id="p-orbwrap">
         <div class="orb-track"></div>
         <div class="orb" id="p-orb"></div>
-        <div class="orb-text"><span class="phase" id="p-phase"></span><span class="count" id="p-count"></span></div>
+        <div class="orb-text"><span class="phase" id="p-phase"></span><span class="count" id="p-count"></span><span class="round" id="p-round"></span></div>
       </div>
       <p class="caption" id="p-cap"></p>
     </div>
@@ -1082,10 +1081,6 @@ function tick() {
   while (P.idx < ev.length && ev[P.idx].at <= e) {
     fire(ev[P.idx], e - ev[P.idx].at);
     P.idx++;
-  }
-  // pings are put on the audio clock a moment ahead, so slow timers never drop one
-  for (let i = P.idx; i < ev.length && ev[i].at < e + 0.4; i++) {
-    if (ev[i].type === 'phase' && ev[i].tone && !ev[i].pinged) { ev[i].pinged = true; A.breathTone(ev[i].p, ev[i].at - e); }
   }
   // load the next few recorded lines a little before they are due
   for (let i = P.idx; i < ev.length && ev[i].at < e + 12; i++) if (ev[i].type === 'speak') A.prepareSpeech(ev[i].text);
@@ -1121,7 +1116,6 @@ function fire(ev, late) {
       break;
     case 'phase':
       setPhase(ev, late);
-      if (ev.tone && !ev.pinged && late < 2) { ev.pinged = true; A.breathTone(ev.p); }
       break;
     case 'caption':
       setCaption(ev.text);
@@ -1151,6 +1145,8 @@ function setPhase(ev, late = 0) {
     orb.style.transform = `scale(${target})`;
   }
   $('#p-phase').textContent = ev.label;
+  // which round you are on; "of 6" when the practice is set by rounds
+  $('#p-round').textContent = `Round ${ev.cycle + 1}${ev.of ? ` of ${ev.of}` : ''}`;
 }
 function firstPhaseOfBlock(ev) {
   return P.tl.events.find((x) => x.type === 'phase' && x.block === ev.block);
@@ -1164,6 +1160,7 @@ function setIdle() {
   wrap.classList.add('idle');
   $('#p-phase').textContent = '';
   $('#p-count').textContent = '';
+  $('#p-round').textContent = '';
 }
 
 function setCaption(text) {
@@ -1425,7 +1422,6 @@ document.addEventListener('click', (e) => {
       window.__ambTest = setTimeout(() => { window.__ambTest = null; if (!P.on) A.stopAmbience(3); }, 20000);
       break;
     case 'test-bell': A.unlockAudio(); syncAudioSettings(); A.bell('transition'); break;
-    case 'test-ping': A.unlockAudio(); syncAudioSettings(); A.breathTone('in'); A.breathTone('hold', 1.2); A.breathTone('out', 2.4); break;
     case 'ics': download('stillwell-daily-reminder.ics', makeICS(), 'text/calendar'); toast('Open the downloaded file to add the reminder'); break;
     case 'backup': exportBackup(); break;
     case 'erase':
