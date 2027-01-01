@@ -26,7 +26,7 @@ const CHECKS = [
 export const COUNT_WORDS = ['two', 'three', 'four', 'five', 'six', 'seven', 'eight'];
 const BREATH_SHORT_OUTRO = 'Now breathe naturally.';
 const WORDS_CAPTION = 'Keep going, following the voice and the circle.';
-const COUNTED_ROUNDS = 1; // for 'count-then-words': count the first round only
+const COUNTED_ROUNDS = 1; // rounds that get the full phase words
 export const VOICE_SAMPLE = 'Take a slow breath in. And let it go.';
 
 // When a recorded voice is in use, the real length of each clip is known;
@@ -136,9 +136,9 @@ function order(e) {
 
 // ---------------------------------------------------------------------------
 // Breathing: intro, counted rounds, then the outro.
-// Exactly one sound per phase change, no pings: the phase word plus counts
-// in the first round ("Breathe in, two, three, four"), then only the phase
-// word ("Breathe in", "Hold", "Breathe out") at every change.
+// Exactly one word per phase change, no pings and no counting aloud:
+// "Breathe in", "Hold", "Breathe out" in the first round, then just
+// "In", "Hold", "Out". The count shows on screen.
 // ---------------------------------------------------------------------------
 // A "Surprise" block becomes a real practice of its type that suits the time
 // of day: the same one all morning (or afternoon, or evening), a different one
@@ -189,23 +189,14 @@ function breathingEvents(v, avail, { rate, mode, short, rounds }) {
   let at = introLen;
   const stopBy = avail - outroLen;
   let cycle = 0;
-  const counted = mode === 'count' || v.cueEvery ? Infinity : COUNTED_ROUNDS;
+  const counted = v.cueEvery ? Infinity : COUNTED_ROUNDS; // rounds with the full phase words
   const emit = (ph, idx) => {
     const voiced = cycle < counted;
     if (idx === 0 && cycle === counted && cycle > 0) ev.push({ at: at + 0.1, type: 'caption', text: WORDS_CAPTION });
     ev.push({ at, type: 'phase', p: ph.p, s: ph.s, label: ph.label || phaseLabel(ph.p), cycle, of: rounds || 0, n: ph.n || 0 });
-    if (!voiced && ph.say) ev.push({ at: at + 0.02, type: 'speak', text: ph.say, cue: true });
-    if (voiced && ph.say) {
-      ev.push({ at: at + 0.02, type: 'speak', text: ph.say, cue: true });
-      const n = ph.n || 0;
-      const step = n ? ph.s / n : 0;
-      const wordEnd = at + 0.02 + estSpeech(ph.say, rate);
-      for (let k = 2; k <= n; k++) {
-        const cAt = at + (k - 1) * step;
-        if (cAt < wordEnd + 0.08) continue; // the phase word is still being said
-        ev.push({ at: cAt, type: 'speak', text: COUNT_WORDS[k - 2], cue: true, count: k });
-      }
-    }
+    if (!voiced && ph.say) ev.push({ at: at + 0.02, type: 'speak', text: shortWord(ph), cue: true });
+    // no counting aloud: the count only shows on screen
+    if (voiced && ph.say) ev.push({ at: at + 0.02, type: 'speak', text: ph.say, cue: true });
     at += ph.s;
   };
   if (rounds) {
@@ -226,6 +217,11 @@ function breathingEvents(v, avail, { rate, mode, short, rounds }) {
   ev.push({ at, type: 'phase', p: 'free', s: 4, label: '' });
   ev.push({ at: at + 0.8, type: 'speak', text: outro });
   return ev;
+}
+
+// After the first round: just "In", "Hold", "Out" (or a practice's own short word)
+export function shortWord(ph) {
+  return ph.short || { in: 'In', in2: 'A little more', hold: 'Hold', 'hold-empty': 'Hold', out: 'Out', rest: 'Rest' }[ph.p] || ph.say;
 }
 
 function phaseLabel(p) {
@@ -371,11 +367,11 @@ export const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 
 // Every line the app can speak, for recording the natural voices.
 export function allSpokenLines() {
-  const out = new Set([CLOSING_SHORT, CLOSING_MID, CLOSING_OPEN, ...CLOSING_LONG.map((c) => c[0]), ...CHECKS, ...COUNT_WORDS, BREATH_SHORT_OUTRO, VOICE_SAMPLE]);
+  const out = new Set([CLOSING_SHORT, CLOSING_MID, CLOSING_OPEN, ...CLOSING_LONG.map((c) => c[0]), ...CHECKS, BREATH_SHORT_OUTRO, VOICE_SAMPLE]);
   const add = (t) => t && out.add(t);
   for (const v of Object.values(VARIANT_BY_ID)) {
     add(v.intro); add(v.outro);
-    (v.pattern || []).forEach((p) => add(p.say));
+    (v.pattern || []).forEach((p) => { add(p.say); if (!v.cueEvery) add(shortWord(p)); });
     (v.steps || []).forEach((s) => { add(s.text); (s.then || []).forEach((f) => add(f.text)); });
   }
   Object.values(REMINDERS).flat().forEach(add);

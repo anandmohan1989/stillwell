@@ -153,8 +153,6 @@ export const VARIANTS = [
       { p: 'in2', s: 1.5, say: 'And a little more', n: 0 },
       { p: 'out', s: 8, say: 'Long sigh out', n: 0 },
     ],
-    // an unusual rhythm, so the short cues are spoken every round, not just the first
-    cueEvery: true,
     outro: 'Now breathe normally. Notice the shoulders, a little lower than before.',
   },
   {
@@ -166,10 +164,10 @@ export const VARIANTS = [
     def: 3,
     intro: 'Alternate nostril breathing. Raise your right hand. Close the right nostril with your thumb.',
     pattern: [
-      { p: 'in', s: 5, say: 'In through the left', label: 'In, left', n: 0 },
-      { p: 'out', s: 6, say: 'Close left, out through the right', label: 'Out, right', n: 0 },
-      { p: 'in', s: 5, say: 'In through the right', label: 'In, right', n: 0 },
-      { p: 'out', s: 6, say: 'Close right, out through the left', label: 'Out, left', n: 0 },
+      { p: 'in', s: 5, say: 'In through the left', label: 'In, left', short: 'In, left', n: 0 },
+      { p: 'out', s: 6, say: 'Close left, out through the right', label: 'Out, right', short: 'Out, right', n: 0 },
+      { p: 'in', s: 5, say: 'In through the right', label: 'In, right', short: 'In, right', n: 0 },
+      { p: 'out', s: 6, say: 'Close right, out through the left', label: 'Out, left', short: 'Out, left', n: 0 },
     ],
     outro: 'Lower your hand, and breathe naturally through both nostrils.',
   },
@@ -184,7 +182,7 @@ export const VARIANTS = [
     intro: 'Humming bee breath. Close your lips. Breathe in through the nose, then hum softly, like a bee, all the way out.',
     pattern: [
       { p: 'in', s: 4, say: 'Breathe in', n: 0 },
-      { p: 'out', s: 7, say: 'Hum', n: 0 },
+      { p: 'out', s: 7, say: 'Hum', short: 'Hum', n: 0 },
     ],
     outro: 'Now let the hum go, and listen to the quiet it leaves behind.',
   },

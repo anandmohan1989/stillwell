@@ -799,11 +799,6 @@ function renderSettings() {
     <h2>Timer</h2>
     <div class="group">
       <div class="setting">
-        <span class="lbl">Breathing cues</span>
-        ${segBtns('breathCues', [['count-then-words', 'Count, then words'], ['count', 'Count every breath']])}
-        <p>"Count, then words" counts the first round aloud ("Breathe in, two, three, four"), then says only "Breathe in", "Hold" or "Breathe out" at each change. The count and round always show on screen.</p>
-      </div>
-      <div class="setting">
         <label class="lbl" for="s-iv">Interval bell</label>
         <select id="s-iv" class="input" data-k="intervalMin">
           ${[[0, 'Off'], [1, 'Every minute'], [2, 'Every 2 min'], [5, 'Every 5 min'], [10, 'Every 10 min']].map(([v, l]) => `<option value="${v}" ${settings.intervalMin === v ? 'selected' : ''}>${l}</option>`).join('')}
@@ -1027,7 +1022,7 @@ function prestart(routine) {
 // Player
 // ===========================================================================
 // keep in step with VERSION in sw.js
-const APP_VERSION = 15;
+const APP_VERSION = 16;
 const P = { on: false };
 let updateReady = false;
 const playerEl = $('#player');
